@@ -4187,7 +4187,7 @@ function stopPoll() { stopRealtime(); pollGen++; pollTimer = null; pollRunning =
 if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) {
-      if (pollTimer && !pollRunning) pollOnce();
+      if (pollTimer && !pollRunning) { pollRunning = true; Promise.resolve(pollOnce()).finally(() => { pollRunning = false; }); }
       maybeRefreshToken();
     }
   });
