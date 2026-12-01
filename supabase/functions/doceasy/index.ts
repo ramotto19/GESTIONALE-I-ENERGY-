@@ -31,6 +31,47 @@ function b64ToBytes(s: string): Uint8Array {
   return u;
 }
 
+const asArray = (j: unknown): Record<string, unknown>[] =>
+  Array.isArray(j) ? j : (j && typeof j === 'object' ? ((Object.values(j as object).find(Array.isArray) as Record<string, unknown>[]) ?? []) : []);
+
+/** Elenca i documenti dal giorno `dal`: prima con il filtro di DocEasy, e se non torna nulla con l'elenco completo (filtrato qui). */
+async function elenca(base: string, seg: string, H: Record<string, string>, dal: string, diag: string[]) {
+  const out: Record<string, unknown>[] = [];
+  let skip = 0;
+  for (let pag = 0; pag < 50; pag++) {
+    const r = await fetch(`${base}/api/${seg}/elenco-filtro/${skip}`, {
+      method: 'POST', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify({ dataDocumentoDa: `${dal}T00:00:00` }),
+    });
+    const txt = await r.text();
+    if (!r.ok) throw new Error(`DocEasy (${seg}, filtro) ha risposto ${r.status}: ${txt.slice(0, 200)}`);
+    let arr: Record<string, unknown>[] = []; try { arr = asArray(JSON.parse(txt)); } catch { /* risposta non JSON */ }
+    if (pag === 0) diag.push(`${seg} filtro: HTTP ${r.status}, ${arr.length} doc, risposta="${txt.slice(0, 100)}"`);
+    out.push(...arr);
+    if (arr.length < 2000) break;
+    skip += arr.length;
+  }
+  if (out.length) return out;
+
+  let ultimo = 0, totale = 0, recente = '';
+  for (let pag = 0; pag < 100; pag++) {
+    const r = await fetch(`${base}/api/${seg}/elenco/${ultimo}`, { headers: H });
+    const txt = await r.text();
+    if (!r.ok) throw new Error(`DocEasy (${seg}, elenco) ha risposto ${r.status}: ${txt.slice(0, 200)}`);
+    let arr: Record<string, unknown>[] = []; try { arr = asArray(JSON.parse(txt)); } catch { /* risposta non JSON */ }
+    if (pag === 0) diag.push(`${seg} elenco completo: HTTP ${r.status}, ${arr.length} doc, risposta="${txt.slice(0, 100)}"`);
+    totale += arr.length;
+    for (const d of arr) {
+      const dt = String(d.data ?? '').slice(0, 10);
+      if (dt > recente) recente = dt;
+      if (!dt || dt >= dal) out.push(d);
+      if (Number.isInteger(d.id) && (d.id as number) > ultimo) ultimo = d.id as number;
+    }
+    if (arr.length < 2000) break;
+  }
+  diag.push(`${seg} elenco completo: ${totale} doc in totale, data più recente ${recente || 'n/d'}, dal ${dal}: ${out.length}`);
+  return out;
+}
+
 // deno-lint-ignore no-explicit-any
 async function readAll(sb: any, col: string) {
   const rows: { path: string; data: Record<string, unknown> }[] = [];
@@ -60,26 +101,17 @@ async function sync() {
   const commesse = (await readAll(sb, 'commesse')).map((r) => ({ id: r.path.slice('commesse/'.length), codice: r.data?.codice as string | undefined }));
 
   const st = { nuove: 0, doppioni: 0, errori: 0, restanti: 0, collegate: 0, viste: 0 };
-  const errDettagli: string[] = [];
+  const errDettagli: string[] = [], diag: string[] = [];
 
   for (const dir of ['P', 'A'] as const) {
     const seg = dir === 'A' ? 'documentoattivo' : 'documentopassivo';
     const nuovi: Record<string, unknown>[] = [];
-    let skip = 0;
-    for (let pag = 0; pag < 50; pag++) {
-      const r = await fetch(`${base}/api/${seg}/elenco-filtro/${skip}`, {
-        method: 'POST', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify({ dataDocumentoDa: `${dal}T00:00:00` }),
-      });
-      if (!r.ok) throw new Error(`DocEasy (${seg}) ha risposto ${r.status}: ${(await r.text()).slice(0, 200)}`);
-      const arr = await r.json() as Record<string, unknown>[];
-      st.viste += arr.length;
-      for (const d of arr) {
-        if (!Number.isInteger(d.id)) continue;
-        if (dir === 'P' && (d.statoDocumento === 32 || /rifiutat/i.test(String(d.statoDocumento ?? '')))) continue; // fatture rifiutate
-        if (!deNoti.has(`${dir}:${d.id}`)) nuovi.push(d);
-      }
-      if (arr.length < 2000) break;
-      skip += arr.length;
+    const arr = await elenca(base, seg, H, dal, diag);
+    st.viste += arr.length;
+    for (const d of arr) {
+      if (!Number.isInteger(d.id)) continue;
+      if (dir === 'P' && (d.statoDocumento === 32 || /rifiutat/i.test(String(d.statoDocumento ?? '')))) continue; // fatture rifiutate
+      if (!deNoti.has(`${dir}:${d.id}`)) nuovi.push(d);
     }
 
     let i = 0;
@@ -114,7 +146,8 @@ async function sync() {
     }));
   }
 
-  await sb.from('docs').upsert({ path: 'sistema/doceasySync', data: { ultimaEsecuzione: new Date().toISOString(), ...st, errDettagli } });
+  await sb.from('docs').upsert({ path: 'sistema/doceasySync', data: { ultimaEsecuzione: new Date().toISOString(), ...st, errDettagli, diag } });
+  if (!st.viste) throw new Error(`DocEasy non ha restituito fatture dal ${dal} (host ${new URL(base).host}). ${diag.join(' | ')}`);
   return { ...st, errDettagli };
 }
 
