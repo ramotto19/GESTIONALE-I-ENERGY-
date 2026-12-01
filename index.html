@@ -4796,9 +4796,9 @@ async function unzipFile(buf) {
   return out;
 }
 const commessaDaTesto = (t) => { const c = D('commesse').find((x) => x.codice && new RegExp('(^|[^0-9A-Za-z])' + String(x.codice).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '($|[^0-9A-Za-z])', 'i').test(t)); return c ? c.id : ''; };
-async function importaFatture(files, dir) {
-  const st = { n: 0, dup: 0, err: 0, noFile: 0, auto: 0 }, items = [], visti = new Set();
-  toast('Importo le fatture…');
+async function importaFatture(files, dir, extra) {
+  const st = { n: 0, dup: 0, err: 0, noFile: 0, auto: 0 }, items = extra && extra.items ? extra.items.slice() : [], visti = new Set(), quiet = !!(extra && extra.quiet);
+  if (!quiet) toast('Importo le fatture…');
   for (const f of files) {
     try { const buf = await f.arrayBuffer(); if (/\.zip$/i.test(f.name)) { for (const e of await unzipFile(buf)) if (/\.(xml|p7m)$/i.test(e.name)) items.push({ name: e.name, bytes: e.data }); } else items.push({ name: f.name, bytes: new Uint8Array(buf) }); } catch (e) { st.err++; }
   }
@@ -4806,14 +4806,15 @@ async function importaFatture(files, dir) {
     try {
       const list = parseFatture(xmlDaBytes(it.bytes), dir); let file = null, tentato = false;
       for (const r of list) {
-        const id = fattId(r); if (G('fatture', id) || visti.has(id)) { st.dup++; continue; } visti.add(id);
+        const id = fattId(r), ex = G('fatture', id); if (ex || visti.has(id)) { st.dup++; if (ex && it.deId && !ex.deId) { try { await patch('fatture', id, { deId: it.deId }); } catch (e) { /* ignora */ } } continue; } visti.add(id);
         if (!tentato) { tentato = true; try { file = await uploadFile(new File([it.bytes], it.name, { type: 'application/xml' }), fattPath(dir, r.data)); } catch (e) { file = null; st.noFile++; } }
         const cid = commessaDaTesto(r._testo); delete r._testo; if (cid) { r.commessaId = cid; st.auto++; }
-        await put('fatture', id, Object.assign(r, { file: file })); st.n++;
+        if (it.deId) r.deId = it.deId; await put('fatture', id, Object.assign(r, { file: file })); st.n++;
       }
     } catch (e) { st.err++; }
   }
-  toast('Fatture importate: ' + st.n + (st.auto ? ' (' + st.auto + ' collegate a una commessa)' : '') + (st.dup ? ' · già presenti: ' + st.dup : '') + (st.err ? ' · non lette: ' + st.err : '') + (st.noFile ? ' · file non caricato su Drive: ' + st.noFile : ''), st.err || st.noFile ? 'err' : '');
+  if (!quiet || st.n || st.err || st.noFile) toast('Fatture importate: ' + st.n + (st.auto ? ' (' + st.auto + ' collegate a una commessa)' : '') + (st.dup ? ' · già presenti: ' + st.dup : '') + (st.err ? ' · non lette: ' + st.err : '') + (st.noFile ? ' · file non caricato su Drive: ' + st.noFile : ''), st.err || st.noFile ? 'err' : '');
+  return st;
 }
 /* esportazione "Prima nota" per la commercialista: tutte le fatture (passive e attive) in ordine di data,
    con imponibile/IVA/totale come NUMERI (sommabili in Excel), entrate/uscite separate, stato e scadenze. */
@@ -4838,6 +4839,55 @@ A.fatPrimaNota = () => {
     saveXls(primaNotaHtml(list, 'Prima nota fatture — ' + meseCap(mm)), 'prima-nota-' + mm + '.xls');
   } });
 };
+/* ---------- sincronizzazione automatica con DocEasy ----------
+   Le chiavi DocEasy stanno nella funzione Supabase «doceasy» (mai nella pagina). Qui si elencano le fatture
+   dal DOCEASY_DAL in poi, si scaricano solo quelle non ancora importate (campo deId) e si passano alla stessa
+   importazione degli XML manuali: i doppioni sono esclusi dallo stesso controllo (fattId). */
+const DOCEASY_DAL = '2026-10-01';
+let deBusy = false, deAutoTried = false;
+async function deCall(body) {
+  const sb = await sbClient(), r = await sb.functions.invoke('doceasy', { body: body });
+  if (r.error) { let m = r.error.message; try { const j = await r.error.context.json(); if (j && j.error) m = j.error; } catch (e) { /* ignora */ } throw new Error(m); }
+  return r.data;
+}
+const deBytes = (b64) => { const bin = atob(String(b64 || '')), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; };
+async function syncDocEasy(manual) {
+  if (deBusy) return; deBusy = true;
+  const tot = { n: 0, dup: 0, err: 0, noFile: 0, auto: 0 }; let visti = 0;
+  try {
+    if (manual) toast('Sincronizzo con DocEasy…');
+    const known = new Set(D('fatture').map((f) => f.deId).filter(Boolean));
+    for (const dir of ['P', 'A']) {
+      const nuovi = []; let skip = 0;
+      for (let pag = 0; pag < 50; pag++) {
+        const r = await deCall({ action: 'list', dir: dir, dal: DOCEASY_DAL, skip: skip }), arr = (r && r.docs) || [];
+        arr.forEach((d) => { if (!d || !Number.isInteger(d.id)) return; if (dir === 'P' && (d.statoDocumento === 32 || /rifiutat/i.test(String(d.statoDocumento || '')))) return; if (!known.has(dir + ':' + d.id)) nuovi.push(d); });
+        visti += arr.length;
+        if (!r || r.fine || arr.length < 2000) break;
+        skip += arr.length;
+      }
+      const items = []; let i = 0;
+      await Promise.all([0, 1, 2].map(async () => {
+        while (i < nuovi.length) {
+          const d = nuovi[i++];
+          try { const f = await deCall({ action: 'file', dir: dir, id: d.id }); items.push({ name: d.nomeFile || ('doceasy-' + d.id + '.xml'), bytes: deBytes(f.b64), deId: dir + ':' + d.id }); } catch (e) { tot.err++; }
+        }
+      }));
+      if (items.length) { const st = await importaFatture([], dir, { items: items, quiet: true }); Object.keys(st).forEach((k) => { tot[k] += st[k]; }); }
+    }
+    try { localStorage.setItem('deSync', String(Date.now())); } catch (e) { /* ignora */ }
+    if (manual || tot.n || tot.err) toast('DocEasy: ' + tot.n + ' nuove fatture' + (tot.auto ? ' (' + tot.auto + ' collegate a una commessa)' : '') + (tot.dup ? ' · già presenti: ' + tot.dup : '') + (tot.err ? ' · non lette: ' + tot.err : '') + (tot.noFile ? ' · file non caricato su Drive: ' + tot.noFile : '') + (manual && !tot.n && !tot.err && !tot.dup ? ' (nulla di nuovo su ' + visti + ' documenti)' : ''), tot.err || tot.noFile ? 'err' : '');
+    if (tot.n) queueRender();
+  } catch (e) { if (manual) toast('DocEasy: ' + (e && e.message ? e.message : e), 'err'); }
+  finally { deBusy = false; }
+}
+function autoSyncDocEasy() {
+  if (!S.admin || deBusy || deAutoTried) return;
+  let last = 0; try { last = +localStorage.getItem('deSync') || 0; } catch (e) { /* ignora */ }
+  if (Date.now() - last < 6 * 3600 * 1000) return;
+  deAutoTried = true; syncDocEasy(false);
+}
+A.fatSync = () => { syncDocEasy(true); };
 A.fatImport = () => {
   const dir = S.ftab === 'A' ? 'A' : 'P', inp = document.createElement('input');
   inp.type = 'file'; inp.multiple = true; inp.accept = '.xml,.p7m,.zip';
@@ -4851,10 +4901,11 @@ const fatNorm = (v) => { const o = Object.assign({}, v); ['imponibile', 'iva', '
 A.fatNew = () => openForm({ title: S.ftab === 'A' ? 'Nuova fattura attiva' : 'Nuova fattura passiva', wide: true, fields: fatFields(), values: { data: today() }, folder: (out) => fattPath(S.ftab === 'A' ? 'A' : 'P', out.data), onSave: (v) => put('fatture', newId('fatture'), Object.assign(fatNorm(v), { dir: S.ftab === 'A' ? 'A' : 'P', importatoIl: today() })) });
 A.fatEdit = (d) => { const x = G('fatture', d.id); if (!x) return; const fields = [{ k: 'dir', l: 'Tipo di fattura', t: 'select', req: true, half: true, opts: [['P', 'Passiva (fornitore)'], ['A', 'Attiva (cliente)']], hint: 'Spostala tra passive e attive se è stata classificata nel modo sbagliato: la scelta viene mantenuta anche dopo la sincronizzazione con DocEasy.' }].concat(fatFields()); openForm({ title: 'Fattura ' + (x.numero || ''), wide: true, fields: fields, values: x, folder: fattPath(x.dir, x.data), onSave: (v) => { const nd = v.dir === 'A' ? 'A' : 'P', o = fatNorm(v); o.dir = nd; if (nd !== x.dir) o.dirFix = true; return patch('fatture', x.id, o); }, onDelete: () => remove('fatture', x.id) }); };
 function vFatture() {
+  setTimeout(autoSyncDocEasy, 800);
   if (S.tab === 'A' || S.tab === 'P') { S.ftab = S.tab; S.tab = null; }
   const ftab = S.ftab === 'A' ? 'A' : 'P';
   const tabs = '<div class="tabs" role="tablist">' + [['P', 'Passive e pagamenti'], ['A', 'Attive (clienti)']].map((x) => '<button class="tab' + (ftab === x[0] ? ' on' : '') + '" data-a="ftab" data-t="' + x[0] + '">' + x[1] + '</button>').join('') + '</div>';
-  const actions = '<button class="btn" data-a="fatPrimaNota">Prima nota (Excel)</button><button class="btn" data-a="fatNew">+ Fattura manuale</button><button class="btn" data-a="spesaNew">+ Pagamento</button><button class="btn p" data-a="fatImport">Importa XML o ZIP</button>';
+  const actions = '<button class="btn" data-a="fatPrimaNota">Prima nota (Excel)</button><button class="btn" data-a="fatNew">+ Fattura manuale</button><button class="btn" data-a="spesaNew">+ Pagamento</button><button class="btn" data-a="fatImport">Importa XML o ZIP</button><button class="btn p" data-a="fatSync">Sincronizza da DocEasy</button>';
   const head = pageHead('Fatture e pagamenti', 'Fatture elettroniche passive e attive e pagamenti senza fattura (affitto, assicurazioni…), insieme. Le voci collegate a una commessa entrano nei suoi costi; scadenze e acconti programmati compaiono nel calendario.', actions);
   const dir = ftab === 'A' ? 'A' : 'P', fil = S.ffil || 'tutte', q = String(S.q || '').toLowerCase();
   const tutte = D('fatture').filter((f) => f.dir === dir), aperte = tutte.filter((f) => !fatSaldata(f)), scad = aperte.filter((f) => f.scadenza && f.scadenza < today());
@@ -4871,7 +4922,7 @@ function vFatture() {
   const rip = '<div class="grid g4" style="margin-bottom:16px">' + kpi('Da pagare', eur2(openSum('P')), nfP(openN('P'))) + kpi('Pagate', eur2(paidSum('P')), nfP(paidN('P'))) + kpi('Da incassare', eur2(openSum('A')), nfA(openN('A'))) + kpi('Incassate', eur2(paidSum('A')), nfA(paidN('A'))) + '</div>';
   const chips = '<div class="row" style="gap:6px;flex-wrap:wrap;margin:12px 0 10px">' + chip('tutte', 'Tutte', tutte.length) + chip('aperte', dir === 'P' ? 'Da pagare' : 'Da incassare', aperte.length) + chip('scadute', 'Scadute', scad.length) + chip('senza', 'Da collegare', senza.length) + (dir === 'P' ? chip('pagamenti', 'Solo pagamenti', soloPag.length) : '') + '<input id="q" data-in="q" placeholder="Cerca" aria-label="Cerca" value="' + esc(S.q) + '" style="margin-left:auto;max-width:240px"></div>';
   return head + rip + tabs + chips +
-    '<section class="card">' + fattMese(rows, dir) + '</section><p class="small muted" style="margin-top:10px">Le fatture elettroniche si importano con «Importa XML o ZIP»; i pagamenti senza fattura (affitto, assicurazioni, tasse…) si aggiungono con «+ Pagamento». Importazione automatica da DocEasy: in preparazione.</p>';
+    '<section class="card">' + fattMese(rows, dir) + '</section><p class="small muted" style="margin-top:10px">Le fatture elettroniche si importano con «Importa XML o ZIP»; i pagamenti senza fattura (affitto, assicurazioni, tasse…) si aggiungono con «+ Pagamento». Le fatture di DocEasy (dal 01/10/2026) si sincronizzano da sole aprendo questa pagina, al massimo ogni 6 ore, oppure subito con «Sincronizza da DocEasy»; quelle già presenti non vengono duplicate.</p>';
 }
 /* ---- Pagamenti senza fattura (affitto, assicurazioni, tasse…): salvati tra le fatture passive ---- */
 const CAT_PAG = [['AFFITTO', 'Affitto'], ['ASSICURAZIONE', 'Assicurazione'], ['UTENZE', 'Utenze'], ['TASSE', 'Tasse e imposte'], ['STIPENDI', 'Stipendi'], ['CONTRIBUTI', 'Contributi / INPS'], ['LEASING', 'Leasing / finanziamenti'], ['CONSULENZE', 'Consulenze'], ['ALTRO', 'Altro']];
