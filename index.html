@@ -3425,7 +3425,7 @@ const printHtml = (html, portrait, filename, cleanHdr) => {
     f.onload = () => {
       const w = f.contentWindow, dd = f.contentDocument, imgs = dd ? Array.prototype.slice.call(dd.images) : [];
       let done = false;
-      const go = () => { if (done) return; done = true; try { w.focus(); w.print(); } catch (e) { toast('Stampa non riuscita su questo dispositivo: usa “Salva PDF”.', 'err'); } setTimeout(() => { try { f.remove(); } catch (e) { /* ignora */ } }, 3000); };
+      const go = () => { if (done) return; done = true; const oldTitle = document.title; document.title = name; try { w.focus(); w.print(); } catch (e) { toast('Stampa non riuscita su questo dispositivo: usa “Salva PDF”.', 'err'); } setTimeout(() => { document.title = oldTitle; try { f.remove(); } catch (e) { /* ignora */ } }, 3000); };
       let pending = imgs.filter((im) => !im.complete).length;
       if (!pending) { setTimeout(go, 200); } else { const one = () => { if (--pending <= 0) setTimeout(go, 100); }; imgs.forEach((im) => { if (im.complete) return; im.addEventListener('load', one); im.addEventListener('error', one); }); setTimeout(go, 2000); }
     };
@@ -4835,12 +4835,12 @@ async function importaFatture(files, dir) {
 const pnCellT = (v) => '<td style="mso-number-format:\'\\@\'">' + esc(v == null ? '' : v) + '</td>';
 const pnCellN = (v) => '<td style="mso-number-format:\'0.00\'">' + (Math.round((Number(v) || 0) * 100) / 100) + '</td>';
 function primaNotaHtml(list, titolo) {
-  const H = ['Data', 'Numero', 'Controparte', 'Entrate', 'Uscite', 'Stato', 'Descrizione'];
+  const H = ['Data', 'Controparte', 'Entrate', 'Uscite', 'Stato', 'Descrizione'];
   const head = '<tr style="font-weight:bold;background:#eeeeee">' + H.map((h) => '<th>' + esc(h) + '</th>').join('') + '</tr>';
   const stato = (f) => f.pagata ? (f.dir === 'A' ? 'Incassata' : 'Pagata') : (f.scadenza && f.scadenza < today() ? 'Scaduta' : (f.dir === 'A' ? 'Da incassare' : 'Da pagare'));
-  const rows = list.map((f) => '<tr>' + [pnCellT(fmtD(f.data)), pnCellT(f.numero), pnCellT(f.controparte), pnCellN(f.dir === 'A' ? f.tot : 0), pnCellN(f.dir === 'A' ? 0 : f.tot), pnCellT(stato(f)), pnCellT(f.descrizione)].join('') + '</tr>').join('');
+  const rows = list.map((f) => '<tr>' + [pnCellT(fmtD(f.data)), pnCellT(f.controparte), pnCellN(f.dir === 'A' ? f.tot : 0), pnCellN(f.dir === 'A' ? 0 : f.tot), pnCellT(stato(f)), pnCellT(f.descrizione)].join('') + '</tr>').join('');
   const SB = (d, k) => sum(list.filter((f) => f.dir === d), (f) => f[k] || 0);
-  const tot = '<tr style="font-weight:bold;background:#eeeeee">' + [pnCellT('TOTALE'), pnCellT(''), pnCellT(''), pnCellN(SB('A', 'tot')), pnCellN(SB('P', 'tot')), pnCellT(''), pnCellT('')].join('') + '</tr>';
+  const tot = '<tr style="font-weight:bold;background:#eeeeee">' + [pnCellT('TOTALE'), pnCellT(''), pnCellN(SB('A', 'tot')), pnCellN(SB('P', 'tot')), pnCellT(''), pnCellT('')].join('') + '</tr>';
   return '<h2 style="font-family:Arial">' + esc(titolo) + '</h2><table border="1" cellspacing="0" cellpadding="4" style="border-collapse:collapse;font-family:Arial;font-size:11px">' + head + rows + tot + '</table>';
 }
 const meseCap = (m) => meseLabel(m).charAt(0).toUpperCase() + meseLabel(m).slice(1);
