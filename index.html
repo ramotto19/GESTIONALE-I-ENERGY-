@@ -705,10 +705,13 @@ const fattureCom = (cid, dir) => D('fatture').filter((f) => f.commessaId === cid
    Se una scadenza di pagamento della commessa riporta già il numero di quella fattura, la fattura è tracciata
    a mano lì e non si conta due volte. */
 const fattIncComm = (c) => {
-  const manuali = (c.pagamenti || []).map((p) => String(p.numeroFattura || '').trim()).filter(Boolean);
-  const fa = fattureCom(c.id, 'A').filter((f) => !manuali.includes(String(f.numero || '').trim()));
-  const movs = movimentiCassa(fa);
-  return { fatture: fa, incassato: r2(sum(movs, (m) => m.importo)), residuo: r2(sum(fa.filter((f) => !fatSaldata(f)), residuoFat)) };
+  const fa = fattureCom(c.id, 'A'), inc = {};
+  fa.forEach((f) => {
+    const sc = (c.pagamenti || []).filter((p) => p.numeroFattura && String(p.numeroFattura).trim() === String(f.numero || '').trim());
+    inc[f.id] = sc.length ? { man: true, v: r2(sum(sc, incassatoP)) } : { man: false, v: r2(sum(movimentiCassa([f]), (m) => m.importo)) };
+  });
+  const incTot = r2(sum(fa, (f) => inc[f.id].v));
+  return { fatture: fa, inc: inc, totale: r2(sum(fa, (f) => num(f.tot))), incassato: incTot, incassatoExtra: r2(sum(fa.filter((f) => !inc[f.id].man), (f) => inc[f.id].v)), residuo: Math.max(0, r2(sum(fa, (f) => num(f.tot)) - incTot)) };
 };
 /* costo totale commessa: le fatture passive contano per il loro imponibile; i costi collegati a
    una fattura (fatturaId) ne sono la scomposizione e NON si sommano di nuovo; i costi non
@@ -1330,7 +1333,7 @@ A.costNew = (d) => costoForm(d.id, d.cat || 'FORNITORE', null);
 A.costEdit = (d) => { const c = G('commesse', d.id), x = c && (c.costi || [])[+d.i]; if (x) costoForm(d.id, x.categoria || 'FORNITORE', +d.i); };
 A.costiParam = () => { const d = cd(); openForm({ title: 'Parametri dei costi automatici', info: 'Valori di partenza per i calcoli: si possono comunque correggere voce per voce.', fields: [{ k: 'tariffaGiorno', l: 'Manodopera: € per lavoratore al giorno', t: 'number', req: true, half: true }, { k: 'maggWeekend', l: 'Maggiorazione weekend/festivi %', t: 'number', half: true }, { k: 'energiaKwh', l: 'Energia: € per kWh', t: 'number', half: true }, { k: 'batteriaKwh', l: 'Batteria: € per kWh', t: 'number', half: true }, { k: 'ricaricoCliente', l: 'Ricarico cliente predefinito %', t: 'number', half: true, hint: 'Usato quando aggiungi un costo anche al preventivo cliente.' }, { k: 'dieselConsumo', l: 'Diesel: consumo l/100 km', t: 'number', half: true }, { k: 'dieselPrezzo', l: 'Diesel: € al litro', t: 'number', half: true }, { k: 'benzinaConsumo', l: 'Benzina: consumo l/100 km', t: 'number', half: true }, { k: 'benzinaPrezzo', l: 'Benzina: € al litro', t: 'number', half: true }, { k: 'elettricoConsumo', l: 'Elettrico: consumo kWh/100 km', t: 'number', half: true }, { k: 'elettricoPrezzo', l: 'Elettrico: € al kWh', t: 'number', half: true }], values: d, onSave: (v) => put('impostazioni', 'costiDefault', v) }); };
 function tabEconomia(c) {
-  const incMan = incassatoC(c), fi = fattIncComm(c), inc = r2(incMan + fi.incassato), prev = previstoC(c), costi = costiC(c);
+  const incMan = incassatoC(c), fi = fattIncComm(c), inc = r2(incMan + fi.incassatoExtra), prev = previstoC(c), costi = costiC(c);
   const pag = tbl([
     { h: 'Voce', f: (p) => '<b>' + esc(p.descrizione || lab(TIPI_PAG, p.tipo)) + '</b><div class="small muted">' + esc(lab(TIPI_PAG, p.tipo)) + (p.numeroFattura ? ' · fatt. ' + esc(p.numeroFattura) : '') + '</div>' + (p.incassi || []).map((x) => '<div class="small">' + esc(fmtD(x.data)) + ' · ' + eur(x.importo) + ' · ' + esc(lab(MODALITA, x.modalita)) + ' <button class="lnk" data-a="incDel" data-id="' + esc(c.id) + '" data-p="' + esc(p.id) + '" data-x="' + esc(x.id) + '" aria-label="Elimina incasso">×</button></div>').join('') },
     { h: 'Importo', r: true, f: (p) => eur(p.importo) },
@@ -1345,11 +1348,11 @@ function tabEconomia(c) {
   const fP = fattureCom(c.id, 'P'), fA = fattureCom(c.id, 'A');
   const collegatiFat = (fid) => (c.costi || []).filter((x) => x.fatturaId === fid);
   const breakdownCol = { h: 'Costi collegati', r: true, f: (f) => { if (f.dir !== 'P') return ''; const lk = collegatiFat(f.id); if (!lk.length) return '<span class="muted">—</span>'; const s = r2(sum(lk, (x) => num(x.importo))), diff = r2(s - num(f.imponibile)); return eur2(s) + ' · ' + lk.length + (lk.length === 1 ? ' voce' : ' voci') + (Math.abs(diff) > 0.01 ? ' <span class="badge red" style="font-size:10px">scostamento ' + eur2(diff) + '</span>' : ' <span class="badge green" style="font-size:10px">quadra</span>'); } };
-  const fattA = fA.length ? '<div class="small muted" style="margin:8px 0 4px">Fatture emesse al cliente (da Fatture) — acconti e saldi si aggiornano da soli</div>' + tbl([
+  const fattA = fA.length ? '<div class="row" style="flex-wrap:wrap;gap:8px;margin:10px 0 4px"><span class="badge grey">Fatture: ' + eur2(fi.totale) + '</span><span class="badge green">Incassato: ' + eur2(fi.incassato) + '</span><span class="badge amber">Da incassare: ' + eur2(fi.residuo) + '</span></div><div class="small muted" style="margin:8px 0 4px">Fatture emesse al cliente (da Fatture) — acconti e saldi si aggiornano da soli</div>' + tbl([
     { h: 'Fattura', f: (f) => '<b>fatt. ' + esc(f.numero || '') + '</b> <span class="small muted">' + esc(fmtD(f.data)) + '</span>' + movimentiCassa([f]).map((m) => '<div class="small">' + esc(fmtD(m.dataPag)) + ' · ' + eur2(m.importo) + (m.modalita ? ' · ' + esc(lab(MODALITA, modKey(m.modalita))) : '') + '</div>').join('') },
     { h: 'Totale', r: true, f: (f) => eur2(f.tot) },
-    { h: 'Incassato', r: true, f: (f) => eur2(fatSaldata(f) ? num(f.tot) : accTot(f)) },
-    { h: 'Residuo', r: true, f: (f) => eur2(fatSaldata(f) ? 0 : residuoFat(f)) },
+    { h: 'Incassato', r: true, f: (f) => eur2(fi.inc[f.id].v) },
+    { h: 'Residuo', r: true, f: (f) => eur2(Math.max(0, r2(num(f.tot) - fi.inc[f.id].v))) },
     { h: 'Stato', f: (f) => fatStato(f) }
   ], fA, { row: (f) => 'data-a="fatEdit" data-id="' + esc(f.id) + '"' }) : '';
   const fRows = (arr) => arr.length ? '<div class="small muted" style="margin:8px 0 4px">' + (arr === fP ? 'Fatture dei fornitori (da Fatture) — collega i costi qui sopra alla fattura che li comprende' : 'Fatture emesse al cliente (da Fatture)') + '</div>' + tbl([{ h: 'Fattura', f: (f) => '<b>' + esc(f.controparte || '') + '</b><div class="small muted">fatt. ' + esc(f.numero || '') + ' · ' + esc(fmtD(f.data)) + '</div>' }, { h: 'Imponibile', r: true, f: (f) => eur2(f.imponibile) }].concat(arr === fP ? [breakdownCol] : []).concat([{ h: 'Stato', f: (f) => fatStato(f) }]), arr, { row: (f) => 'data-a="fatEdit" data-id="' + esc(f.id) + '"' }) : '';
@@ -1364,7 +1367,7 @@ function tabEconomia(c) {
   const docOff = tbl(colDocComm, docsAmm.filter((x) => OFF_T.includes(x.tipo)), { empty: 'Nessuna offerta o preventivo: preventivo, revisioni, offerta accettata…', row: (x) => 'data-a="docCommEdit" data-id="' + esc(c.id) + '" data-x="' + esc(x.id) + '"' });
   const docC = tbl(colDocComm, docsAmm.filter((x) => !OFF_T.includes(x.tipo)), { empty: 'Nessun documento caricato: contratto, conferma d’ordine, DICO…', row: (x) => 'data-a="docCommEdit" data-id="' + esc(c.id) + '" data-x="' + esc(x.id) + '"' });
   const docT_unused = tbl(colDocComm, docsTec, { empty: 'Nessun documento caricato: progetti, valutazioni energetiche, bollette del cliente, schede tecniche dei materiali…', row: (x) => 'data-a="docCommEdit" data-id="' + esc(c.id) + '" data-x="' + esc(x.id) + '"' });
-  return '<div class="grid g4" style="margin-bottom:16px">' + kpi('Importo contratto', eur(c.importo), '+ IVA ' + (c.aliquotaIva || 0) + '%') + kpi('Incassato', eur(inc), (Number(c.importo) ? Math.round(100 * inc / Number(c.importo)) : 0) + '% del contratto') + kpi('Ancora da incassare', eur(Math.max(0, prev - incMan) + fi.residuo), 'Scadenze: ' + eur(Math.max(0, prev - incMan)) + (fi.residuo ? ' · fatture: ' + eur(fi.residuo) : '')) + kpi('Margine attuale', eur(Number(c.importo) - costi), 'Costi registrati: ' + eur(costi)) + '</div><div class="stack">' +
+  return '<div class="grid g4" style="margin-bottom:16px">' + kpi('Importo contratto', eur(c.importo), '+ IVA ' + (c.aliquotaIva || 0) + '%') + kpi('Incassato', eur(inc), (Number(c.importo) ? Math.round(100 * inc / Number(c.importo)) : 0) + '% del contratto') + kpi('Ancora da incassare', eur(fi.fatture.length ? fi.residuo : Math.max(0, prev - incMan)), fi.fatture.length ? 'Fatture ' + eur(fi.totale) + ' − incassato ' + eur(fi.incassato) : 'Su scadenze registrate: ' + eur(prev)) + kpi('Margine attuale', eur(Number(c.importo) - costi), 'Costi registrati: ' + eur(costi)) + '</div><div class="stack">' +
     card('Offerte e preventivi', docOff, '<button class="btn p sm" data-a="docOffNew" data-id="' + esc(c.id) + '">+ Documento</button>') + card('Contratto e ordini', docC, '<button class="btn p sm" data-a="docCommNew" data-id="' + esc(c.id) + '">+ Documento</button>') + card('Pagamenti e incassi', pag + fattA, '<button class="btn p sm" data-a="pagNew" data-id="' + esc(c.id) + '">+ Pagamento</button>') + card('Costi e fornitori', chipPrev + chips + chipF + cst + fRows(fP), CAT_COSTO.filter((k) => !CAT_NO_COM.includes(k[0])).map((k) => '<button class="btn ' + (k[0] === 'FORNITORE' ? 'p ' : '') + 'sm" data-a="costNewCat" data-id="' + esc(c.id) + '" data-cat="' + k[0] + '">+ ' + esc(k[1]) + '</button>').join('') + (S.admin ? '<button class="btn sm" data-a="costiParam">Parametri</button>' : '')) + '</div>';
 }
 A.pagNew = (d) => editSub({ col: 'commesse', id: d.id, key: 'pagamenti', title: 'Scadenza di pagamento', fields: pagFields(), defaults: { incassi: [] } });
