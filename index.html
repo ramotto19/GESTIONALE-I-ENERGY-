@@ -4848,9 +4848,9 @@ function movimentiCassa(fatture) {
 }
 function primaNotaHtml(list, titolo) {
   const modLab = (v) => { const k = modKey(v); return k ? lab(MODALITA, k) : ''; };
-  const H = ['Data', 'Data pagamento', 'Controparte', 'Entrate', 'Uscite', 'Modalità di pagamento', 'Descrizione'];
+  const H = ['Data pagamento', 'Data fattura', 'Controparte', 'Entrate', 'Uscite', 'Modalità di pagamento', 'Descrizione'];
   const head = '<tr style="font-weight:bold;background:#eeeeee">' + H.map((h) => '<th>' + esc(h) + '</th>').join('') + '</tr>';
-  const rows = list.map((m) => '<tr>' + [pnCellT(fmtD(m.dataFatt)), pnCellT(fmtD(m.dataPag)), pnCellT(m.controparte), pnCellN(m.dir === 'A' ? m.importo : 0), pnCellN(m.dir === 'A' ? 0 : m.importo), pnCellT(modLab(m.modalita)), pnCellT(m.descr)].join('') + '</tr>').join('');
+  const rows = list.map((m) => '<tr>' + [pnCellT(fmtD(m.dataPag)), pnCellT(fmtD(m.dataFatt)), pnCellT(m.controparte), pnCellN(m.dir === 'A' ? m.importo : 0), pnCellN(m.dir === 'A' ? 0 : m.importo), pnCellT(modLab(m.modalita)), pnCellT(m.descr)].join('') + '</tr>').join('');
   const SB = (d) => sum(list.filter((m) => m.dir === d), (m) => m.importo);
   const tot = '<tr style="font-weight:bold;background:#eeeeee">' + [pnCellT('TOTALE'), pnCellT(''), pnCellT(''), pnCellN(SB('A')), pnCellN(SB('P')), pnCellT(''), pnCellT('')].join('') + '</tr>';
   return '<h2 style="font-family:Arial">' + esc(titolo) + '</h2><table border="1" cellspacing="0" cellpadding="4" style="border-collapse:collapse;font-family:Arial;font-size:11px">' + head + rows + tot + '</table>';
