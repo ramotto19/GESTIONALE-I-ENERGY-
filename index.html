@@ -4835,13 +4835,12 @@ async function importaFatture(files, dir) {
 const pnCellT = (v) => '<td style="mso-number-format:\'\\@\'">' + esc(v == null ? '' : v) + '</td>';
 const pnCellN = (v) => '<td style="mso-number-format:\'0.00\'">' + (Math.round((Number(v) || 0) * 100) / 100) + '</td>';
 function primaNotaHtml(list, titolo) {
-  const H = ['Data', 'Tipo', 'Numero', 'Controparte', 'P.IVA', 'Imponibile', 'IVA', 'Totale', 'Entrate', 'Uscite', 'Scadenza', 'Modalità di pagamento', 'Stato', 'Data incasso/pagamento', 'Commessa', 'Descrizione'];
+  const H = ['Data', 'Numero', 'Controparte', 'Entrate', 'Uscite', 'Stato', 'Descrizione'];
   const head = '<tr style="font-weight:bold;background:#eeeeee">' + H.map((h) => '<th>' + esc(h) + '</th>').join('') + '</tr>';
   const stato = (f) => f.pagata ? (f.dir === 'A' ? 'Incassata' : 'Pagata') : (f.scadenza && f.scadenza < today() ? 'Scaduta' : (f.dir === 'A' ? 'Da incassare' : 'Da pagare'));
-  const comL = (f) => { const c = f.commessaId && G('commesse', f.commessaId); return c ? commessaLabel(c) : (f.generale ? 'Spesa generale' : ''); };
-  const rows = list.map((f) => '<tr>' + [pnCellT(fmtD(f.data)), pnCellT(f.dir === 'A' ? 'Attiva (cliente)' : 'Passiva (fornitore)'), pnCellT(f.numero), pnCellT(f.controparte), pnCellT(f.piva), pnCellN(f.imponibile), pnCellN(f.iva), pnCellN(f.tot), pnCellN(f.dir === 'A' ? f.tot : 0), pnCellN(f.dir === 'A' ? 0 : f.tot), pnCellT(fmtD(f.scadenza)), pnCellT(f.modalita || ''), pnCellT(stato(f)), pnCellT(fmtD(f.dataPagamento)), pnCellT(comL(f)), pnCellT(f.descrizione)].join('') + '</tr>').join('');
-  const SB = (d, k) => sum(list.filter((f) => f.dir === d), (f) => f[k] || 0), SA = (k) => SB('A', k) + SB('P', k);
-  const tot = '<tr style="font-weight:bold;background:#eeeeee">' + [pnCellT('TOTALE'), pnCellT(''), pnCellT(''), pnCellT(''), pnCellT(''), pnCellN(SA('imponibile')), pnCellN(SA('iva')), pnCellN(SA('tot')), pnCellN(SB('A', 'tot')), pnCellN(SB('P', 'tot')), pnCellT(''), pnCellT(''), pnCellT(''), pnCellT(''), pnCellT(''), pnCellT('')].join('') + '</tr>';
+  const rows = list.map((f) => '<tr>' + [pnCellT(fmtD(f.data)), pnCellT(f.numero), pnCellT(f.controparte), pnCellN(f.dir === 'A' ? f.tot : 0), pnCellN(f.dir === 'A' ? 0 : f.tot), pnCellT(stato(f)), pnCellT(f.descrizione)].join('') + '</tr>').join('');
+  const SB = (d, k) => sum(list.filter((f) => f.dir === d), (f) => f[k] || 0);
+  const tot = '<tr style="font-weight:bold;background:#eeeeee">' + [pnCellT('TOTALE'), pnCellT(''), pnCellT(''), pnCellN(SB('A', 'tot')), pnCellN(SB('P', 'tot')), pnCellT(''), pnCellT('')].join('') + '</tr>';
   return '<h2 style="font-family:Arial">' + esc(titolo) + '</h2><table border="1" cellspacing="0" cellpadding="4" style="border-collapse:collapse;font-family:Arial;font-size:11px">' + head + rows + tot + '</table>';
 }
 const meseCap = (m) => meseLabel(m).charAt(0).toUpperCase() + meseLabel(m).slice(1);
