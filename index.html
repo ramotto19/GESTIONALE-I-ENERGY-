@@ -4834,23 +4834,35 @@ async function importaFatture(files, dir) {
    con imponibile/IVA/totale come NUMERI (sommabili in Excel), entrate/uscite separate, stato e scadenze. */
 const pnCellT = (v) => '<td style="mso-number-format:\'\\@\'">' + esc(v == null ? '' : v) + '</td>';
 const pnCellN = (v) => '<td style="mso-number-format:\'0.00\'">' + (Math.round((Number(v) || 0) * 100) / 100) + '</td>';
+/* movimenti di cassa: ogni acconto pagato è un movimento alla sua data; il saldo (fattura "già saldata") è un
+   movimento alla data del pagamento per la parte non coperta dagli acconti. Una fattura di un mese vecchio
+   pagata più tardi finisce quindi nella prima nota del mese in cui è stata pagata. */
+function movimentiCassa(fatture) {
+  const out = [];
+  fatture.forEach((f) => {
+    const base = { f: f, dataFatt: f.data, controparte: f.controparte, dir: f.dir, descr: [f.numero ? 'Fatt. ' + f.numero : '', f.descrizione || ''].filter(Boolean).join(' · ') };
+    (f.acconti || []).forEach((a) => { if (accPagato(a) && num(a.importo)) out.push(Object.assign({}, base, { dataPag: a.data, importo: num(a.importo), modalita: a.modalita || f.modalita, descr: base.descr + ' (acconto)' })); });
+    if (f.pagata) { const res = r2(num(f.tot) - accTot(f)); if (res > 0.005) out.push(Object.assign({}, base, { dataPag: f.dataPagamento || f.data, importo: res, modalita: f.modalita, senzaData: !f.dataPagamento })); }
+  });
+  return out.sort((a, b) => String(a.dataPag || '').localeCompare(String(b.dataPag || '')));
+}
 function primaNotaHtml(list, titolo) {
   const modLab = (v) => { const k = modKey(v); return k ? lab(MODALITA, k) : ''; };
-  const H = ['Data', 'Controparte', 'Entrate', 'Uscite', 'Modalità di pagamento', 'Descrizione'];
+  const H = ['Data', 'Data pagamento', 'Controparte', 'Entrate', 'Uscite', 'Modalità di pagamento', 'Descrizione'];
   const head = '<tr style="font-weight:bold;background:#eeeeee">' + H.map((h) => '<th>' + esc(h) + '</th>').join('') + '</tr>';
-  const stato = (f) => f.pagata ? (f.dir === 'A' ? 'Incassata' : 'Pagata') : (f.scadenza && f.scadenza < today() ? 'Scaduta' : (f.dir === 'A' ? 'Da incassare' : 'Da pagare'));
-  const rows = list.map((f) => '<tr>' + [pnCellT(fmtD(f.data)), pnCellT(f.controparte), pnCellN(f.dir === 'A' ? f.tot : 0), pnCellN(f.dir === 'A' ? 0 : f.tot), pnCellT(modLab(f.modalita)), pnCellT(f.descrizione)].join('') + '</tr>').join('');
-  const SB = (d, k) => sum(list.filter((f) => f.dir === d), (f) => f[k] || 0);
-  const tot = '<tr style="font-weight:bold;background:#eeeeee">' + [pnCellT('TOTALE'), pnCellT(''), pnCellN(SB('A', 'tot')), pnCellN(SB('P', 'tot')), pnCellT(''), pnCellT('')].join('') + '</tr>';
+  const rows = list.map((m) => '<tr>' + [pnCellT(fmtD(m.dataFatt)), pnCellT(fmtD(m.dataPag)), pnCellT(m.controparte), pnCellN(m.dir === 'A' ? m.importo : 0), pnCellN(m.dir === 'A' ? 0 : m.importo), pnCellT(modLab(m.modalita)), pnCellT(m.descr)].join('') + '</tr>').join('');
+  const SB = (d) => sum(list.filter((m) => m.dir === d), (m) => m.importo);
+  const tot = '<tr style="font-weight:bold;background:#eeeeee">' + [pnCellT('TOTALE'), pnCellT(''), pnCellT(''), pnCellN(SB('A')), pnCellN(SB('P')), pnCellT(''), pnCellT('')].join('') + '</tr>';
   return '<h2 style="font-family:Arial">' + esc(titolo) + '</h2><table border="1" cellspacing="0" cellpadding="4" style="border-collapse:collapse;font-family:Arial;font-size:11px">' + head + rows + tot + '</table>';
 }
 const meseCap = (m) => meseLabel(m).charAt(0).toUpperCase() + meseLabel(m).slice(1);
 A.fatPrimaNota = () => {
   const mesi = []; for (let k = 0; k >= -15; k--) mesi.push(addMese(meseOggi(), k));
-  openForm({ title: 'Prima nota — scegli il mese', info: 'Esporta in Excel tutte le fatture (passive e attive) del mese scelto, in ordine di data, pronte per la commercialista.', fields: [{ k: 'mese', l: 'Mese', t: 'select', req: true, opts: mesi.map((m) => [m, meseCap(m)]) }], values: { mese: meseOggi() }, onSave: (v) => {
-    const mm = v.mese, list = D('fatture').filter((f) => String(f.data || '').slice(0, 7) === mm).sort((a, b) => String(a.data || '').localeCompare(String(b.data || '')) || String(a.numero || '').localeCompare(String(b.numero || '')));
-    if (!list.length) throw { vmsg: 'Nessuna fattura in ' + meseLabel(mm) + '.' };
-    saveXls(primaNotaHtml(list, 'Prima nota fatture — ' + meseCap(mm)), 'prima-nota-' + mm + '.xls');
+  openForm({ title: 'Prima nota — scegli il mese', info: 'Esporta in Excel gli incassi e i pagamenti effettuati nel mese scelto (acconti e saldi, anche di fatture di mesi precedenti), in ordine di data di pagamento.', fields: [{ k: 'mese', l: 'Mese', t: 'select', req: true, opts: mesi.map((m) => [m, meseCap(m)]) }], values: { mese: meseOggi() }, onSave: (v) => {
+    const mm = v.mese, list = movimentiCassa(D('fatture')).filter((m) => String(m.dataPag || '').slice(0, 7) === mm);
+    if (!list.length) throw { vmsg: 'Nessun incasso o pagamento in ' + meseLabel(mm) + '.' };
+    if (list.some((m) => m.senzaData)) toast('Alcune fatture saldate non hanno la data del pagamento: ho usato la data della fattura.', 'err');
+    saveXls(primaNotaHtml(list, 'Prima nota — incassi e pagamenti — ' + meseCap(mm)), 'prima-nota-' + mm + '.xls');
   } });
 };
 /* ---------- sincronizzazione con DocEasy ----------
@@ -4881,7 +4893,7 @@ A.ftab = (d) => { S.ftab = d.t; queueRender(); };
 A.ffil = (d) => { S.ffil = d.f; queueRender(); };
 /* le fatture importate da XML/DocEasy hanno la modalità come testo libero ("Bonifico", "RIBA"…): la riporto alle voci del menu */
 const modKey = (v) => { const t = String(v || '').toLowerCase(); if (!t) return ''; if (MODALITA.some((m) => m[0] === v)) return v; return t.includes('bonifico') ? 'BONIFICO' : /ri\.?ba/.test(t) ? 'RIBA' : t.includes('assegno') ? 'ASSEGNO' : t.includes('contanti') ? 'CONTANTI' : /bancomat|pagobancomat|debito/.test(t) ? 'BANCOMAT' : /carta/.test(t) ? 'CARTA' : 'ALTRO'; };
-const fatFields = () => [{ k: 'numero', l: 'Numero fattura', req: true, half: true }, { k: 'data', l: 'Data', t: 'date', req: true, half: true }, { k: 'controparte', l: 'Fornitore / cliente', req: true }, { k: 'piva', l: 'P.IVA', half: true }, { k: 'scadenza', l: 'Scadenza pagamento', t: 'date', half: true }, { k: 'modalita', l: 'Modalità di pagamento', t: 'select', half: true, opts: MODALITA }, { k: 'imponibile', l: 'Imponibile (€)', t: 'number', half: true }, { k: 'iva', l: 'IVA (€)', t: 'number', half: true }, { k: 'tot', l: 'Totale (€)', t: 'number', req: true, half: true }, { k: 'commessaId', l: 'Commessa', t: 'select', half: true, opts: D('commesse').sort((a, b) => String(b.codice).localeCompare(String(a.codice))).map((c) => [c.id, commessaLabel(c)]) }, { k: 'generale', l: 'Spesa generale (non legata a una commessa)', t: 'checkbox' }, { k: 'rate', l: 'Pagamento a rate / acconti', t: 'checkbox', half: true }, { k: 'pagata', l: 'Già saldata del tutto', t: 'checkbox', half: true }, { k: 'dataPagamento', l: 'Data del saldo', t: 'date', half: true }, { k: 'descrizione', l: 'Causale / descrizione', t: 'textarea', rows: 2 }, { k: 'note', l: 'Note', t: 'textarea', rows: 2 }, { k: 'file', l: 'File della fattura (XML o PDF)', t: 'file' }];
+const fatFields = () => [{ k: 'numero', l: 'Numero fattura', req: true, half: true }, { k: 'data', l: 'Data', t: 'date', req: true, half: true }, { k: 'controparte', l: 'Fornitore / cliente', req: true }, { k: 'piva', l: 'P.IVA', half: true }, { k: 'scadenza', l: 'Scadenza pagamento', t: 'date', half: true }, { k: 'modalita', l: 'Modalità di pagamento', t: 'select', half: true, opts: MODALITA }, { k: 'imponibile', l: 'Imponibile (€)', t: 'number', half: true }, { k: 'iva', l: 'IVA (€)', t: 'number', half: true }, { k: 'tot', l: 'Totale (€)', t: 'number', req: true, half: true }, { k: 'commessaId', l: 'Commessa', t: 'select', half: true, opts: D('commesse').sort((a, b) => String(b.codice).localeCompare(String(a.codice))).map((c) => [c.id, commessaLabel(c)]) }, { k: 'generale', l: 'Spesa generale (non legata a una commessa)', t: 'checkbox' }, { k: 'rate', l: 'Pagamento a rate / acconti', t: 'checkbox', half: true }, { k: 'pagata', l: 'Già saldata del tutto', t: 'checkbox', half: true }, { k: 'dataPagamento', l: 'Data del pagamento (saldo)', t: 'date', half: true }, { k: 'descrizione', l: 'Causale / descrizione', t: 'textarea', rows: 2 }, { k: 'note', l: 'Note', t: 'textarea', rows: 2 }, { k: 'file', l: 'File della fattura (XML o PDF)', t: 'file' }];
 const fatNorm = (v) => { const o = Object.assign({}, v); ['imponibile', 'iva', 'tot'].forEach((k) => { o[k] = Math.round(num(o[k]) * 100) / 100; }); if (!o.tot) o.tot = Math.round((o.imponibile + o.iva) * 100) / 100; if (!o.imponibile && o.tot && !o.iva) o.imponibile = o.tot; if (o.commessaId) o.generale = false; return o; };
 A.fatNew = () => openForm({ title: S.ftab === 'A' ? 'Nuova fattura attiva' : 'Nuova fattura passiva', wide: true, fields: fatFields(), values: { data: today() }, folder: (out) => fattPath(S.ftab === 'A' ? 'A' : 'P', out.data), onSave: (v) => put('fatture', newId('fatture'), Object.assign(fatNorm(v), { dir: S.ftab === 'A' ? 'A' : 'P', importatoIl: today() })) });
 A.fatEdit = (d) => { const x = G('fatture', d.id); if (!x) return; const fields = [{ k: 'dir', l: 'Tipo di fattura', t: 'select', req: true, half: true, opts: [['P', 'Passiva (fornitore)'], ['A', 'Attiva (cliente)']], hint: 'Spostala tra passive e attive se è stata classificata nel modo sbagliato: la scelta viene mantenuta anche dopo la sincronizzazione con DocEasy.' }].concat(fatFields()); openForm({ title: 'Fattura ' + (x.numero || ''), wide: true, fields: fields, values: Object.assign({}, x, { modalita: modKey(x.modalita) }), folder: fattPath(x.dir, x.data), onSave: (v) => { const nd = v.dir === 'A' ? 'A' : 'P', o = fatNorm(v); o.dir = nd; if (nd !== x.dir) o.dirFix = true; return patch('fatture', x.id, o); }, onDelete: () => remove('fatture', x.id) }); };
