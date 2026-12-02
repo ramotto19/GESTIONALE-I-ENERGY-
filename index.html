@@ -2888,16 +2888,29 @@ async function loadOre(u, m) {
   try { const snap = await db.doc('ore/' + u + '/mesi/' + m).get(); S.oreAll[u + '|' + m] = { righe: (snap.exists && snap.data() && snap.data().righe) || [], loaded: true }; }
   catch (e) { S.oreAll[u + '|' + m] = { righe: [], loaded: true, err: true }; }
 }
+let oreAllInFlight = null, oreAllInFlightMese = null;
 async function loadAllOre(m, silent) {
   if (!db || !S.admin) return;
+  /* se un caricamento per lo STESSO mese è già in corso, ci si aggancia a quello invece di
+     avviarne un secondo in parallelo: il controllo periodico (ogni 60 s) e la rilettura dopo
+     una modifica di "accessi" potevano altrimenti far partire più caricamenti insieme, ognuno
+     con una raffica di richieste al backend per ogni dipendente — proprio il picco che il batch
+     qui sotto serve a evitare. La vecchia guardia !S.oreLoading non bastava, perché i
+     caricamenti silenziosi non impostano quel flag. Chi aspetta il risultato (stampa/CSV)
+     riceve comunque i dati del mese richiesto, perché ottiene lo stesso promise in corso. */
+  if (oreAllInFlight && oreAllInFlightMese === m) { if (!silent) { S.oreLoading = true; queueRender(); } return oreAllInFlight; }
   if (!silent) { S.oreLoading = true; queueRender(); }
   /* una richiesta al backend per ogni dipendente, tutte insieme, tutte le volte che questa
      pagina si aggiorna (anche ogni 60 secondi mentre resta aperta): con molte persone collegate
      è un picco di richieste simultanee che può sovraccaricare il backend. A piccoli gruppi
      invece di tutte insieme. */
-  const ids = D('accessi').filter((a) => a.dipendenteId).map((a) => a.id), BATCH = 4;
-  for (let i = 0; i < ids.length; i += BATCH) { await Promise.all(ids.slice(i, i + BATCH).map((id) => loadOre(id, m))); }
-  S.oreLoading = false; queueRender();
+  oreAllInFlightMese = m;
+  oreAllInFlight = (async () => {
+    const ids = D('accessi').filter((a) => a.dipendenteId).map((a) => a.id), BATCH = 4;
+    for (let i = 0; i < ids.length; i += BATCH) { await Promise.all(ids.slice(i, i + BATCH).map((id) => loadOre(id, m))); }
+  })();
+  try { await oreAllInFlight; }
+  finally { oreAllInFlight = null; oreAllInFlightMese = null; S.oreLoading = false; queueRender(); }
 }
 async function resolveProf() {
   if (!user || typeof user.profiles !== 'function') return;
