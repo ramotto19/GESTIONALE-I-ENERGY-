@@ -704,6 +704,8 @@ const fattureCom = (cid, dir) => D('fatture').filter((f) => f.commessaId === cid
 /* fatture attive collegate alla commessa → incassi e residuo automatici (acconti a rate e saldi).
    Se una scadenza di pagamento della commessa riporta già il numero di quella fattura, la fattura è tracciata
    a mano lì e non si conta due volte. */
+/* aliquota IVA della commessa: se non è mai stata impostata (commesse vecchie) vale 22% */
+const ivaC = (c) => (c.aliquotaIva === undefined || c.aliquotaIva === null || c.aliquotaIva === '') ? 22 : num(c.aliquotaIva);
 const fattIncComm = (c) => {
   const fa = fattureCom(c.id, 'A'), inc = {};
   fa.forEach((f) => {
@@ -713,6 +715,10 @@ const fattIncComm = (c) => {
   const incTot = r2(sum(fa, (f) => inc[f.id].v));
   return { fatture: fa, inc: inc, totale: r2(sum(fa, (f) => num(f.tot))), incassato: incTot, incassatoExtra: r2(sum(fa.filter((f) => !inc[f.id].man), (f) => inc[f.id].v)), residuo: Math.max(0, r2(sum(fa, (f) => num(f.tot)) - incTot)) };
 };
+/* incassato totale della commessa (scadenze + fatture attive) e percentuale sul contratto IVA inclusa */
+const lordoC = (c) => r2(num(c.importo) * (1 + ivaC(c) / 100));
+const incassatoTotC = (c) => r2(incassatoC(c) + fattIncComm(c).incassatoExtra);
+const pctIncC = (c) => (lordoC(c) > 0 ? Math.round(100 * incassatoTotC(c) / lordoC(c)) : 0);
 /* costo totale commessa: le fatture passive contano per il loro imponibile; i costi collegati a
    una fattura (fatturaId) ne sono la scomposizione e NON si sommano di nuovo; i costi non
    collegati (manodopera, preventivati senza fattura…) si sommano sopra. */
@@ -977,7 +983,7 @@ function vCommesse() {
     { h: 'Cliente', f: (c) => esc(clienteNomeFull(c.clienteId)) },
     { h: 'Lavori', f: (c) => esc(c.titolo) + '<div class="small muted">' + (c.tipiLavoro || []).map((id) => esc((G('tipiLavoro', id) || {}).nome || '')).filter(Boolean).join(', ') + '</div>' },
     { h: 'Cantiere', f: (c) => esc(c.citta || '') + '<div class="small muted">' + esc(c.tipologiaCantiere || '') + '</div>' },
-    { h: 'Importo', r: true, f: (c) => '<b>' + eur(c.importo) + '</b><div class="small muted">Incassato ' + (Number(c.importo) ? Math.round(100 * incassatoC(c) / Number(c.importo)) : 0) + '%</div>' },
+    { h: 'Importo', r: true, f: (c) => '<b>' + eur(c.importo) + '</b><div class="small muted">Incassato ' + pctIncC(c) + '%</div>' },
     { h: 'Cantiere %', f: (c) => '<div style="min-width:90px">' + pctFasi(c) + '%' + bar(pctFasi(c)) + '</div>' },
     { h: 'Iter', f: (c) => { const it = iterCount(c); return it[0] + ' / ' + it[1]; } },
     { h: 'Stato', f: (c) => stBadge(STATI_COMMESSA, c.stato) }
@@ -1040,7 +1046,7 @@ function vCommessa() {
 A.ctab = (d) => { S.tab = d.t; queueRender(); };
 
 function tabPanoramica(c) {
-  const cl = G('clienti', c.clienteId) || {}, it = iterCount(c), inc = incassatoC(c);
+  const cl = G('clienti', c.clienteId) || {}, it = iterCount(c), inc = incassatoTotC(c);
   const tipi = (c.tipiLavoro || []).map((id) => (G('tipiLavoro', id) || {}).nome).filter(Boolean).map((n) => bd(n, 'teal')).join(' ');
   const strip = '<div class="iter">' + (c.iter || []).map((s) => { const col = { COMPLETATO: '#15803D', IN_CORSO: '#1E3A6E', IN_ATTESA: '#B45309' }[s.stato] || 'var(--ln)'; return '<div class="st"><i style="background:' + col + '"></i><b>' + esc(s.nome) + '</b>' + stBadge(STATI_STEP, s.stato) + '</div>'; }).join('') + '</div>';
   return '<div class="stack">' + card('Iter di commessa', '<div class="muted small">' + it[0] + ' di ' + it[1] + ' passaggi completati</div>' + strip, '<button class="btn sm" data-a="ctab" data-t="iter">Apri iter</button>') +
@@ -1332,8 +1338,6 @@ A.costNewCat = (d) => costoForm(d.id, d.cat, null);
 A.costNew = (d) => costoForm(d.id, d.cat || 'FORNITORE', null);
 A.costEdit = (d) => { const c = G('commesse', d.id), x = c && (c.costi || [])[+d.i]; if (x) costoForm(d.id, x.categoria || 'FORNITORE', +d.i); };
 A.costiParam = () => { const d = cd(); openForm({ title: 'Parametri dei costi automatici', info: 'Valori di partenza per i calcoli: si possono comunque correggere voce per voce.', fields: [{ k: 'tariffaGiorno', l: 'Manodopera: € per lavoratore al giorno', t: 'number', req: true, half: true }, { k: 'maggWeekend', l: 'Maggiorazione weekend/festivi %', t: 'number', half: true }, { k: 'energiaKwh', l: 'Energia: € per kWh', t: 'number', half: true }, { k: 'batteriaKwh', l: 'Batteria: € per kWh', t: 'number', half: true }, { k: 'ricaricoCliente', l: 'Ricarico cliente predefinito %', t: 'number', half: true, hint: 'Usato quando aggiungi un costo anche al preventivo cliente.' }, { k: 'dieselConsumo', l: 'Diesel: consumo l/100 km', t: 'number', half: true }, { k: 'dieselPrezzo', l: 'Diesel: € al litro', t: 'number', half: true }, { k: 'benzinaConsumo', l: 'Benzina: consumo l/100 km', t: 'number', half: true }, { k: 'benzinaPrezzo', l: 'Benzina: € al litro', t: 'number', half: true }, { k: 'elettricoConsumo', l: 'Elettrico: consumo kWh/100 km', t: 'number', half: true }, { k: 'elettricoPrezzo', l: 'Elettrico: € al kWh', t: 'number', half: true }], values: d, onSave: (v) => put('impostazioni', 'costiDefault', v) }); };
-/* aliquota IVA della commessa: se non è mai stata impostata (commesse vecchie) vale 22% */
-const ivaC = (c) => (c.aliquotaIva === undefined || c.aliquotaIva === null || c.aliquotaIva === '') ? 22 : num(c.aliquotaIva);
 function tabEconomia(c) {
   const incMan = incassatoC(c), fi = fattIncComm(c), inc = r2(incMan + fi.incassatoExtra), prev = previstoC(c), costi = costiC(c);
   const pag = tbl([
