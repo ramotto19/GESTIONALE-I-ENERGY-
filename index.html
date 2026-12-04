@@ -2059,7 +2059,8 @@ function vPreventivo() {
     + '<tr class="drow"><td colspan="6">' + (v.pct != null ? '<div class="small muted" style="margin-bottom:4px">Importo = <input type="number" step="any" inputmode="decimal" data-in="cliEdit" data-i="' + i + '" data-k="pct" value="' + esc(v.pct) + '" style="width:64px;display:inline-block;padding:3px 6px"> % sul totale delle altre righe, aggiornato in automatico.' + (v.puAuto === false ? ' <button class="btn sm" data-a="cliPuAuto" data-i="' + i + '">Ricalcola automatico</button>' : '') + '</div>' : '') + (v.scaglioni ? '<div class="small muted" style="margin-bottom:4px">Prezzo €/kW calcolato in automatico dalla potenza (scaglione' + (num(v.ricPct) ? ' + ricarico ' + num(v.ricPct) + '%' : ', margine già incluso') + '), modificabile a mano.' + (v.puAuto === false ? ' <button class="btn sm" data-a="cliPuAuto" data-i="' + i + '">Ricalcola automatico</button>' : '') + '</div>' : '') + '<textarea data-in="cliEdit" data-i="' + i + '" data-k="descrEstesa" rows="2" placeholder="Descrizione estesa (sotto la voce nel PDF cliente)">' + esc(v.descrEstesa || '') + '</textarea><label class="incl"><input type="checkbox" data-in="cliChk" data-i="' + i + '" data-k="incluso"' + (v.incluso ? ' checked' : '') + ' style="width:auto"> <span>Includi nelle altre voci: non la mostra come riga separata, il prezzo si spalma sulle altre.</span></label></td></tr>').join('');
   const cliTable = (d.cliente && d.cliente.length) ? '<div class="prevwrap"><table class="prevtbl">' + cliHead + '<tbody>' + cliBody + '</tbody></table></div>' : '<div class="empty" style="margin:4px 0">Nessuna riga. Aggiungi le righe come le vedrà il cliente.</div>';
   const tipi = D('tipiLavoro').sort(byStr((x) => x.nome));
-  const addTipo = tipi.length ? '<div class="row" style="flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0 0"><span class="small muted">Tipologia di lavoro:</span><select id="prevPickTipo"><option value="">— scegli —</option>' + tipi.map((t) => (t.sistemi || []).length ? '<optgroup label="' + esc(t.nome) + '"><option value="' + esc(t.id) + '">' + esc(t.nome) + ' — predefinito</option>' + t.sistemi.map((sx) => '<option value="' + esc(t.id) + '|' + esc(sx.id) + '">' + esc(t.nome) + ' — ' + esc(sx.nome) + '</option>').join('') + '</optgroup>' : '<option value="' + esc(t.id) + '">' + esc(t.nome) + '</option>').join('') + '</select><button class="btn sm p" data-a="cliAddTipo">+ Aggiungi tipologia / sistema</button>' + (S.admin ? '<button class="btn sm" data-a="prevSalvaSistema">Salva questo preventivo come sistema</button>' : '') + '<span class="small muted">voci, descrizioni e costi predefiniti, poi modificabili</span></div>' : '';
+  const tipiConSist = tipi.filter((t) => (t.sistemi || []).length);
+  const addTipo = (tipiConSist.length || (S.admin && tipi.length)) ? '<div class="row" style="flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0 0">' + (tipiConSist.length ? '<span class="small muted">Sistema salvato:</span><select id="prevPickTipo"><option value="">— scegli —</option>' + tipiConSist.map((t) => '<optgroup label="' + esc(t.nome) + '">' + t.sistemi.map((sx) => '<option value="' + esc(t.id) + '|' + esc(sx.id) + '">' + esc(t.nome) + ' — ' + esc(sx.nome) + '</option>').join('') + '</optgroup>').join('') + '</select><button class="btn sm p" data-a="cliAddTipo">+ Aggiungi sistema</button>' : '') + (S.admin ? '<button class="btn sm" data-a="prevSalvaSistema">Salva questo preventivo come sistema</button>' : '') + '<span class="small muted">voci, descrizioni e costi salvati, poi modificabili</span></div>' : '';
   const addCli = '<div class="row" style="flex-wrap:wrap;gap:6px;align-items:center;margin:10px 0 0"><span class="small muted">Aggiungi una riga:</span>' + optCat('prevPickCli') + '<button class="btn sm p" data-a="cliAddListino">+ Dal listino</button><button class="btn sm" data-a="cliAdd">+ Riga libera</button><button class="btn sm" data-a="listinoCat">Gestisci listino</button></div>' + addTipo;
   const cliPrev = '<section class="zprev zcli">'
     + '<div class="ch" style="align-items:flex-start"><div><h2 style="margin:0">📄 Preventivo cliente</h2><div class="small muted">Le righe come le vede il cliente: indipendenti dai costi qui sopra.</div></div>'
@@ -2261,7 +2262,7 @@ A.prevSalvaSistema = () => {
 A.cliAddTipo = () => {
   if (!S.prev) return; migraPrev(S.prev);
   const sel = document.getElementById('prevPickTipo'), pv = sel && sel.value ? sel.value.split('|') : [], t = pv[0] ? G('tipiLavoro', pv[0]) : null;
-  if (!t) { toast('Scegli prima una tipologia di lavoro.'); return; }
+  if (!t || !pv[1]) { toast('Scegli prima un sistema salvato.'); return; }
   const sx = pv[1] ? (t.sistemi || []).find((z) => z.id === pv[1]) : null;
   if (sx) {
     /* sistema predefinito: voci al cliente con descrizioni estese + costi interni, tutto modificabile */
@@ -2269,9 +2270,7 @@ A.cliAddTipo = () => {
     (sx.costi || []).forEach((c) => S.prev.costi.push({ id: uid(), categoria: 'FORNITORE', descrizione: c.descrizione, importo: (c.importo === '' || c.importo == null) ? 0 : num(c.importo), data: today() }));
     queueRender(); toast('Sistema «' + sx.nome + '» aggiunto: ' + (sx.righe || []).length + ' voci' + ((sx.costi || []).length ? ' e ' + sx.costi.length + ' costi' : '') + '. Modifica pure descrizioni e importi.'); return;
   }
-  const rows = defaultPrevTipo(t);
-  rows.forEach((r) => S.prev.cliente.push({ id: uid(), nome: r.descrizione, um: '', q: 1, pu: (r.importo === '' || r.importo == null) ? '' : num(r.importo), descrEstesa: '', incluso: false, inPrev: true }));
-  queueRender(); toast(rows.length + (rows.length === 1 ? ' voce aggiunta' : ' voci aggiunte') + ' da “' + t.nome + '”. Modifica descrizioni e importi.');
+  toast('Scegli un sistema salvato.');
 };
 I.prevEdit = (ds, val) => {
   const v = S.prev && S.prev.voci[+ds.vi]; if (!v) return;
