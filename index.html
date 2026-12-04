@@ -2025,6 +2025,7 @@ function vPreventivo() {
     + '<div class="blk" style="margin-top:10px;flex-wrap:wrap;gap:8px;align-items:center"><b>Spalma i costi sulle voci del cliente</b>'
     + '<select data-in="prevTop" data-k="spalmaMod" style="width:auto"><option value="ricarico"' + (d.spalmaMod === 'margine' ? '' : ' selected') + '>Ricarico sul costo</option><option value="margine"' + (d.spalmaMod === 'margine' ? ' selected' : '') + '>Margine sul prezzo</option></select>'
     + inp('spalmaVal', (d.spalmaVal != null && d.spalmaVal !== '') ? d.spalmaVal : num(cd().ricaricoCliente), 70) + ' %'
+    + '<span class="small muted">arrotonda per eccesso a</span><select data-in="prevTop" data-k="spalmaArr" style="width:auto">' + [1, 5, 10, 50, 100].map((n) => '<option value="' + n + '"' + ((num(d.spalmaArr) || 10) === n ? ' selected' : '') + '>' + n + ' €</option>').join('') + '</select>'
     + '<button class="btn sm p" data-a="prevSpalma">Applica alle voci cliente</button>'
     + '<span class="small muted" id="prevSpalmaInfo">Imponibile da raggiungere ' + eur2(spalmaTarget(d, T).imp) + ' (ora ' + eur2(T.imp) + ')</span></div>'
     + '<div class="small muted" style="margin-top:6px">Confronto fra il totale dei tuoi costi e l’imponibile del preventivo cliente. Le due liste sono indipendenti.</div>';
@@ -2074,6 +2075,13 @@ function spalmaTarget(d, T) {
   const fSc = 1 - num(d.sconto) / 100;
   return { p: p, margine: margine, imp: fSc > 0 ? r2(ricavo / fSc) : 0 };
 }
+/* arrotonda PER ECCESSO a un prezzo tondo: al passo scelto (1, 5, 10, 50, 100 €); se il prezzo è piccolo il passo si riduce
+   (sotto 5 € si sale a multipli di 0,50) per non falsare le voci a basso prezzo unitario. */
+function tondoSu(x, passo) {
+  x = num(x); if (x <= 0) return 0;
+  const st = x >= passo * 5 ? passo : (x >= 5 ? Math.min(passo, 1) : 0.5);
+  return r2(Math.ceil(x / st - 1e-9) * st);
+}
 A.prevSpalma = () => {
   const d = S.prev; if (!d) return; migraPrev(d);
   const T = prevTotals(d), tg = spalmaTarget(d, T), all = (d.cliente || []).filter((v) => v.inPrev !== false), rows = all.filter((v) => v.pct == null);
@@ -2085,11 +2093,8 @@ A.prevSpalma = () => {
   if (!rows.length) { toast('Servono righe normali su cui spalmare.', 'err'); return; }
   rows.forEach((v) => {
     const q = num(v.q) || 1, imp = cur > 0 ? clienteRiga(v) * tg.imp / cur : tg.imp / rows.length;
-    v.pu = r2(imp / q); if (v.scaglioni) v.puAuto = false;
+    v.pu = tondoSu(imp / q, num(d.spalmaArr) || 10); if (v.scaglioni) v.puAuto = false;
   });
-  /* aggiusta l'ultima riga per assorbire gli arrotondamenti */
-  const diff = r2(tg.imp - rows.reduce((a, v) => a + clienteRiga(v), 0)), last = rows[rows.length - 1];
-  if (Math.abs(diff) >= 0.01 && num(last.q)) last.pu = r2(num(last.pu) + diff / num(last.q));
   const T2 = prevTotals(d);
   toast('Costi spalmati sulle voci: imponibile ' + eur2(T2.imp) + ' · margine effettivo ' + T2.margineEff + '%.');
   queueRender();
