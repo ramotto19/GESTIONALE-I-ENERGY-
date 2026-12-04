@@ -480,7 +480,7 @@ const TIPI_SIC = [['POS', 'POS'], ['DVR', 'DVR'], ['DUVRI', 'DUVRI'], ['PSC', 'P
 const STATI_SIC = [['DA_REDIGERE', 'Da redigere', 'grey'], ['IN_REVISIONE', 'In revisione', 'amber'], ['APPROVATO', 'Approvato', 'green'], ['SCADUTO', 'Scaduto', 'red']];
 const TIPI_PAG = [['ACCONTO', 'Acconto'], ['SAL', 'SAL'], ['SALDO', 'Saldo'], ['ALTRO', 'Altro']];
 const STATI_PAG = [['PREVISTO', 'Previsto', 'grey'], ['PARZIALE', 'Parziale', 'amber'], ['INCASSATO', 'Incassato', 'green'], ['IN_RITARDO', 'In ritardo', 'red']];
-const MODALITA = [['BONIFICO', 'Bonifico'], ['RIBA', 'Ri.Ba.'], ['ASSEGNO', 'Assegno'], ['CONTANTI', 'Contanti'], ['CARTA', 'Carta'], ['ALTRO', 'Altro']];
+const MODALITA = [['BONIFICO', 'Bonifico'], ['RIBA', 'Ri.Ba.'], ['ASSEGNO', 'Assegno'], ['CONTANTI', 'Contanti'], ['CARTA', 'Carta di credito'], ['BANCOMAT', 'Bancomat'], ['ALTRO', 'Altro']];
 const TIPI_ASS = [['RCT_RCO', 'RC terzi e operai'], ['CAR', 'CAR (per commessa)'], ['INFORTUNI', 'Infortuni'], ['RC_PRODOTTO', 'RC prodotto'], ['MEZZI_AZIENDALI', 'Mezzi aziendali'], ['FIDEIUSSIONE', 'Fideiussione'], ['ALTRO', 'Altro']];
 const TIPI_MEZZO = [['FURGONE', 'Furgone'], ['AUTOVETTURA', 'Autovettura'], ['AUTOCARRO', 'Autocarro'], ['CESTELLO_PLE', 'Cestello / PLE'], ['RIMORCHIO', 'Rimorchio'], ['ATTREZZATURA', 'Attrezzatura'], ['ALTRO', 'Altro']];
 const TIPI_CONTROLLO = [['REVISIONE', 'Revisione'], ['BOLLO', 'Bollo'], ['TAGLIANDO', 'Tagliando'], ['VERIFICA_PERIODICA_CESTELLO', 'Verifica periodica cestello'], ['CONTROLLO_PRE_USO', 'Controllo pre-uso'], ['ALTRO', 'Altro']];
@@ -701,6 +701,24 @@ function statoP(p) { const inc = incassatoP(p); if (inc >= (Number(p.importo) ||
 const incassatoC = (c) => sum(c.pagamenti || [], incassatoP);
 const previstoC = (c) => sum(c.pagamenti || [], (p) => p.importo);
 const fattureCom = (cid, dir) => D('fatture').filter((f) => f.commessaId === cid && f.dir === dir);
+/* fatture attive collegate alla commessa → incassi e residuo automatici (acconti a rate e saldi).
+   Se una scadenza di pagamento della commessa riporta già il numero di quella fattura, la fattura è tracciata
+   a mano lì e non si conta due volte. */
+/* aliquota IVA della commessa: se non è mai stata impostata (commesse vecchie) vale 22% */
+const ivaC = (c) => (c.aliquotaIva === undefined || c.aliquotaIva === null || c.aliquotaIva === '') ? 22 : num(c.aliquotaIva);
+const fattIncComm = (c) => {
+  const fa = fattureCom(c.id, 'A'), inc = {};
+  fa.forEach((f) => {
+    const sc = (c.pagamenti || []).filter((p) => p.numeroFattura && String(p.numeroFattura).trim() === String(f.numero || '').trim());
+    inc[f.id] = sc.length ? { man: true, v: r2(sum(sc, incassatoP)) } : { man: false, v: r2(sum(movimentiCassa([f]), (m) => m.importo)) };
+  });
+  const incTot = r2(sum(fa, (f) => inc[f.id].v));
+  return { fatture: fa, inc: inc, totale: r2(sum(fa, (f) => num(f.tot))), incassato: incTot, incassatoExtra: r2(sum(fa.filter((f) => !inc[f.id].man), (f) => inc[f.id].v)), residuo: Math.max(0, r2(sum(fa, (f) => num(f.tot)) - incTot)) };
+};
+/* incassato totale della commessa (scadenze + fatture attive) e percentuale sul contratto IVA inclusa */
+const lordoC = (c) => r2(num(c.importo) * (1 + ivaC(c) / 100));
+const incassatoTotC = (c) => r2(incassatoC(c) + fattIncComm(c).incassatoExtra);
+const pctIncC = (c) => (lordoC(c) > 0 ? Math.round(100 * incassatoTotC(c) / lordoC(c)) : 0);
 /* costo totale commessa: le fatture passive contano per il loro imponibile; i costi collegati a
    una fattura (fatturaId) ne sono la scomposizione e NON si sommano di nuovo; i costi non
    collegati (manodopera, preventivati senza fattura…) si sommano sopra. */
@@ -965,7 +983,7 @@ function vCommesse() {
     { h: 'Cliente', f: (c) => esc(clienteNomeFull(c.clienteId)) },
     { h: 'Lavori', f: (c) => esc(c.titolo) + '<div class="small muted">' + (c.tipiLavoro || []).map((id) => esc((G('tipiLavoro', id) || {}).nome || '')).filter(Boolean).join(', ') + '</div>' },
     { h: 'Cantiere', f: (c) => esc(c.citta || '') + '<div class="small muted">' + esc(c.tipologiaCantiere || '') + '</div>' },
-    { h: 'Importo', r: true, f: (c) => '<b>' + eur(c.importo) + '</b><div class="small muted">Incassato ' + (Number(c.importo) ? Math.round(100 * incassatoC(c) / Number(c.importo)) : 0) + '%</div>' },
+    { h: 'Importo', r: true, f: (c) => '<b>' + eur(c.importo) + '</b><div class="small muted">Incassato ' + pctIncC(c) + '%</div>' },
     { h: 'Cantiere %', f: (c) => '<div style="min-width:90px">' + pctFasi(c) + '%' + bar(pctFasi(c)) + '</div>' },
     { h: 'Iter', f: (c) => { const it = iterCount(c); return it[0] + ' / ' + it[1]; } },
     { h: 'Stato', f: (c) => stBadge(STATI_COMMESSA, c.stato) }
@@ -1028,7 +1046,7 @@ function vCommessa() {
 A.ctab = (d) => { S.tab = d.t; queueRender(); };
 
 function tabPanoramica(c) {
-  const cl = G('clienti', c.clienteId) || {}, it = iterCount(c), inc = incassatoC(c);
+  const cl = G('clienti', c.clienteId) || {}, it = iterCount(c), inc = incassatoTotC(c);
   const tipi = (c.tipiLavoro || []).map((id) => (G('tipiLavoro', id) || {}).nome).filter(Boolean).map((n) => bd(n, 'teal')).join(' ');
   const strip = '<div class="iter">' + (c.iter || []).map((s) => { const col = { COMPLETATO: '#15803D', IN_CORSO: '#1E3A6E', IN_ATTESA: '#B45309' }[s.stato] || 'var(--ln)'; return '<div class="st"><i style="background:' + col + '"></i><b>' + esc(s.nome) + '</b>' + stBadge(STATI_STEP, s.stato) + '</div>'; }).join('') + '</div>';
   return '<div class="stack">' + card('Iter di commessa', '<div class="muted small">' + it[0] + ' di ' + it[1] + ' passaggi completati</div>' + strip, '<button class="btn sm" data-a="ctab" data-t="iter">Apri iter</button>') +
@@ -1180,7 +1198,7 @@ const TIPI_CLI_STATO = [['POTENZIALE', 'Potenziale', 'amber'], ['ACQUISITO', 'Ac
 const ESITI_OFF = [['INVIATA', 'Inviata', 'blue'], ['TRATTATIVA', 'In trattativa', 'amber'], ['ACCETTATA', 'Accettata', 'green'], ['RIFIUTATA', 'Rifiutata', 'red']];
 /* stato del cliente: se non è mai stato impostato si deduce (con commesse = acquisito), così i clienti già presenti non vanno toccati */
 const statoCli = (c) => c.stato || (D('commesse').some((x) => x.clienteId === c.id || ((G('clienti', x.clienteId) || {}).parentId === c.id)) ? 'ACQUISITO' : 'POTENZIALE');
-const TIPI_DOC_COMM = [['PREVENTIVO', 'Preventivo'], ['OFFERTA_ACCETTATA', 'Offerta accettata'], ['CONFERMA_ORDINE', 'Conferma d’ordine'], ['CONTRATTO', 'Contratto'], ['DICO', 'DICO'], ['PROGETTO', 'Progetto'], ['VALUTAZIONE_ENERGETICA', 'Valutazione energetica'], ['BOLLETTA_CLIENTE', 'Bolletta cliente'], ['SCHEDA_TECNICA', 'Scheda tecnica materiali'], ['ALTRO', 'Altro']];
+const TIPI_DOC_COMM = [['PREVENTIVO', 'Preventivo'], ['OFFERTA_ACCETTATA', 'Offerta accettata'], ['CONFERMA_ORDINE', 'Conferma d’ordine firmata'], ['CONTRATTO', 'Contratto'], ['DICO', 'DICO'], ['PROGETTO', 'Progetto'], ['VALUTAZIONE_ENERGETICA', 'Valutazione energetica'], ['BOLLETTA_CLIENTE', 'Bolletta cliente'], ['SCHEDA_TECNICA', 'Scheda tecnica materiali'], ['ALTRO', 'Altro']];
 /* documenti del cliente, indipendenti dalle commesse, divisi in due gruppi:
    - azienda: documenti dell'azienda cliente (visura, DURC, contratto, identità…)
    - commessa/offerta: documenti tecnici o di cantiere (POS, progetti, bollette, planimetrie…) */
@@ -1197,6 +1215,7 @@ const docCommCartella = (tipo) => TIPI_DOC_TEC.includes(tipo) ? 'Documentazione 
 const docCommFields = () => [{ k: 'tipo', l: 'Tipo di documento', t: 'select', req: true, opts: TIPI_DOC_COMM }, { k: 'titolo', l: 'Titolo (facoltativo)' }, { k: 'data', l: 'Data documento', t: 'date', half: true }, { k: 'scadenza', l: 'Scadenza (se prevista)', t: 'date', half: true }, { k: 'file', l: 'File', t: 'file' }, { k: 'note', l: 'Note', t: 'textarea' }];
 A.docCommNew = (d) => editSub({ col: 'commesse', id: d.id, key: 'documentiAmm', title: 'Nuovo documento', fields: docCommFields(), folder: (out) => ['Commesse', commessaLabel(G('commesse', d.id)), docCommCartella(out.tipo)] });
 A.docOffNew = (d) => editSub({ col: 'commesse', id: d.id, key: 'documentiAmm', title: 'Nuovo documento', fields: docCommFields(), defaults: { tipo: 'PREVENTIVO' }, folder: (out) => ['Commesse', commessaLabel(G('commesse', d.id)), docCommCartella(out.tipo)] });
+A.docCoNew = (d) => editSub({ col: 'commesse', id: d.id, key: 'documentiAmm', title: 'Conferma d’ordine firmata', fields: docCommFields(), defaults: { tipo: 'CONFERMA_ORDINE', titolo: 'Conferma d’ordine firmata' }, folder: (out) => ['Commesse', commessaLabel(G('commesse', d.id)), docCommCartella(out.tipo)] });
 A.docTecNew = (d) => editSub({ col: 'commesse', id: d.id, key: 'documentiAmm', title: 'Nuovo documento tecnico', fields: docCommFields(), defaults: { tipo: 'PROGETTO' }, folder: (out) => ['Commesse', commessaLabel(G('commesse', d.id)), docCommCartella(out.tipo)] });
 A.docCommEdit = (d) => { const x = G('commesse', d.id), i = (x.documentiAmm || []).findIndex((a) => a.id === d.x); if (i >= 0) editSub({ col: 'commesse', id: d.id, key: 'documentiAmm', i, title: 'Documento', fields: docCommFields(), folder: (out) => ['Commesse', commessaLabel(x), docCommCartella(out.tipo)] }); };
 /* gallerie foto (sopralluogo/installazione): a differenza di "Documentazione" permettono di
@@ -1321,7 +1340,7 @@ A.costNew = (d) => costoForm(d.id, d.cat || 'FORNITORE', null);
 A.costEdit = (d) => { const c = G('commesse', d.id), x = c && (c.costi || [])[+d.i]; if (x) costoForm(d.id, x.categoria || 'FORNITORE', +d.i); };
 A.costiParam = () => { const d = cd(); openForm({ title: 'Parametri dei costi automatici', info: 'Valori di partenza per i calcoli: si possono comunque correggere voce per voce.', fields: [{ k: 'tariffaGiorno', l: 'Manodopera: € per lavoratore al giorno', t: 'number', req: true, half: true }, { k: 'maggWeekend', l: 'Maggiorazione weekend/festivi %', t: 'number', half: true }, { k: 'energiaKwh', l: 'Energia: € per kWh', t: 'number', half: true }, { k: 'batteriaKwh', l: 'Batteria: € per kWh', t: 'number', half: true }, { k: 'ricaricoCliente', l: 'Ricarico cliente predefinito %', t: 'number', half: true, hint: 'Usato quando aggiungi un costo anche al preventivo cliente.' }, { k: 'dieselConsumo', l: 'Diesel: consumo l/100 km', t: 'number', half: true }, { k: 'dieselPrezzo', l: 'Diesel: € al litro', t: 'number', half: true }, { k: 'benzinaConsumo', l: 'Benzina: consumo l/100 km', t: 'number', half: true }, { k: 'benzinaPrezzo', l: 'Benzina: € al litro', t: 'number', half: true }, { k: 'elettricoConsumo', l: 'Elettrico: consumo kWh/100 km', t: 'number', half: true }, { k: 'elettricoPrezzo', l: 'Elettrico: € al kWh', t: 'number', half: true }], values: d, onSave: (v) => put('impostazioni', 'costiDefault', v) }); };
 function tabEconomia(c) {
-  const inc = incassatoC(c), prev = previstoC(c), costi = costiC(c);
+  const incMan = incassatoC(c), fi = fattIncComm(c), inc = r2(incMan + fi.incassatoExtra), prev = previstoC(c), costi = costiC(c);
   const pag = tbl([
     { h: 'Voce', f: (p) => '<b>' + esc(p.descrizione || lab(TIPI_PAG, p.tipo)) + '</b><div class="small muted">' + esc(lab(TIPI_PAG, p.tipo)) + (p.numeroFattura ? ' · fatt. ' + esc(p.numeroFattura) : '') + '</div>' + (p.incassi || []).map((x) => '<div class="small">' + esc(fmtD(x.data)) + ' · ' + eur(x.importo) + ' · ' + esc(lab(MODALITA, x.modalita)) + ' <button class="lnk" data-a="incDel" data-id="' + esc(c.id) + '" data-p="' + esc(p.id) + '" data-x="' + esc(x.id) + '" aria-label="Elimina incasso">×</button></div>').join('') },
     { h: 'Importo', r: true, f: (p) => eur(p.importo) },
@@ -1336,6 +1355,13 @@ function tabEconomia(c) {
   const fP = fattureCom(c.id, 'P'), fA = fattureCom(c.id, 'A');
   const collegatiFat = (fid) => (c.costi || []).filter((x) => x.fatturaId === fid);
   const breakdownCol = { h: 'Costi collegati', r: true, f: (f) => { if (f.dir !== 'P') return ''; const lk = collegatiFat(f.id); if (!lk.length) return '<span class="muted">—</span>'; const s = r2(sum(lk, (x) => num(x.importo))), diff = r2(s - num(f.imponibile)); return eur2(s) + ' · ' + lk.length + (lk.length === 1 ? ' voce' : ' voci') + (Math.abs(diff) > 0.01 ? ' <span class="badge red" style="font-size:10px">scostamento ' + eur2(diff) + '</span>' : ' <span class="badge green" style="font-size:10px">quadra</span>'); } };
+  const fattA = fA.length ? '<div class="row" style="flex-wrap:wrap;gap:8px;margin:10px 0 4px"><span class="badge grey">Fatture: ' + eur2(fi.totale) + '</span><span class="badge green">Incassato: ' + eur2(fi.incassato) + '</span><span class="badge amber">Da incassare: ' + eur2(fi.residuo) + '</span></div><div class="small muted" style="margin:8px 0 4px">Fatture emesse al cliente (da Fatture) — acconti e saldi si aggiornano da soli</div>' + tbl([
+    { h: 'Fattura', f: (f) => '<b>fatt. ' + esc(f.numero || '') + '</b> <span class="small muted">' + esc(fmtD(f.data)) + '</span>' + movimentiCassa([f]).map((m) => '<div class="small">' + esc(fmtD(m.dataPag)) + ' · ' + eur2(m.importo) + (m.modalita ? ' · ' + esc(lab(MODALITA, modKey(m.modalita))) : '') + '</div>').join('') },
+    { h: 'Totale', r: true, f: (f) => eur2(f.tot) },
+    { h: 'Incassato', r: true, f: (f) => eur2(fi.inc[f.id].v) },
+    { h: 'Residuo', r: true, f: (f) => eur2(Math.max(0, r2(num(f.tot) - fi.inc[f.id].v))) },
+    { h: 'Stato', f: (f) => fatStato(f) }
+  ], fA, { row: (f) => 'data-a="fatEdit" data-id="' + esc(f.id) + '"' }) : '';
   const fRows = (arr) => arr.length ? '<div class="small muted" style="margin:8px 0 4px">' + (arr === fP ? 'Fatture dei fornitori (da Fatture) — collega i costi qui sopra alla fattura che li comprende' : 'Fatture emesse al cliente (da Fatture)') + '</div>' + tbl([{ h: 'Fattura', f: (f) => '<b>' + esc(f.controparte || '') + '</b><div class="small muted">fatt. ' + esc(f.numero || '') + ' · ' + esc(fmtD(f.data)) + '</div>' }, { h: 'Imponibile', r: true, f: (f) => eur2(f.imponibile) }].concat(arr === fP ? [breakdownCol] : []).concat([{ h: 'Stato', f: (f) => fatStato(f) }]), arr, { row: (f) => 'data-a="fatEdit" data-id="' + esc(f.id) + '"' }) : '';
   const chipF = fP.length ? '<div class="row" style="margin:0 0 10px"><span class="badge amber">Fatture fornitori: ' + eur2(sum(fP, (f) => f.imponibile)) + '</span></div>' : '';
   const costiPrev = (c.costi || []).filter((x) => x.daPreventivo && x.importoPreventivo != null);
@@ -1348,8 +1374,10 @@ function tabEconomia(c) {
   const docOff = tbl(colDocComm, docsAmm.filter((x) => OFF_T.includes(x.tipo)), { empty: 'Nessuna offerta o preventivo: preventivo, revisioni, offerta accettata…', row: (x) => 'data-a="docCommEdit" data-id="' + esc(c.id) + '" data-x="' + esc(x.id) + '"' });
   const docC = tbl(colDocComm, docsAmm.filter((x) => !OFF_T.includes(x.tipo)), { empty: 'Nessun documento caricato: contratto, conferma d’ordine, DICO…', row: (x) => 'data-a="docCommEdit" data-id="' + esc(c.id) + '" data-x="' + esc(x.id) + '"' });
   const docT_unused = tbl(colDocComm, docsTec, { empty: 'Nessun documento caricato: progetti, valutazioni energetiche, bollette del cliente, schede tecniche dei materiali…', row: (x) => 'data-a="docCommEdit" data-id="' + esc(c.id) + '" data-x="' + esc(x.id) + '"' });
-  return '<div class="grid g4" style="margin-bottom:16px">' + kpi('Importo contratto', eur(c.importo), '+ IVA ' + (c.aliquotaIva || 0) + '%') + kpi('Incassato', eur(inc), (Number(c.importo) ? Math.round(100 * inc / Number(c.importo)) : 0) + '% del contratto') + kpi('Ancora da incassare', eur(Math.max(0, prev - inc)), 'Su scadenze registrate: ' + eur(prev)) + kpi('Margine attuale', eur(Number(c.importo) - costi), 'Costi registrati: ' + eur(costi)) + '</div><div class="stack">' +
-    card('Offerte e preventivi', docOff, '<button class="btn p sm" data-a="docOffNew" data-id="' + esc(c.id) + '">+ Documento</button>') + card('Contratto e ordini', docC, '<button class="btn p sm" data-a="docCommNew" data-id="' + esc(c.id) + '">+ Documento</button>') + card('Pagamenti e incassi', pag + fRows(fA), '<button class="btn p sm" data-a="pagNew" data-id="' + esc(c.id) + '">+ Pagamento</button>') + card('Costi e fornitori', chipPrev + chips + chipF + cst + fRows(fP), CAT_COSTO.filter((k) => !CAT_NO_COM.includes(k[0])).map((k) => '<button class="btn ' + (k[0] === 'FORNITORE' ? 'p ' : '') + 'sm" data-a="costNewCat" data-id="' + esc(c.id) + '" data-cat="' + k[0] + '">+ ' + esc(k[1]) + '</button>').join('') + (S.admin ? '<button class="btn sm" data-a="costiParam">Parametri</button>' : '')) + '</div>';
+  const lordo = r2(num(c.importo) * (1 + ivaC(c) / 100)), daFatt = r2(lordo - fi.totale);
+  const avvisoFatt = (num(c.importo) > 0 && daFatt > 0.5) ? '<div class="blk" style="margin-bottom:12px;border-left:4px solid var(--amber,#e0a800)"><b>Ricordati di fare fattura:</b> restano da fatturare ' + eur(daFatt) + ' (contratto IVA incl. ' + eur(lordo) + ' − fatture emesse ' + eur(fi.totale) + ').</div>' : '';
+  return avvisoFatt + '<div class="grid g4" style="margin-bottom:16px">' + kpi('Importo contratto IVA ' + ivaC(c) + '% incl.', eur(lordo), 'Imponibile ' + eur(c.importo)) + kpi('Incassato', eur(inc), (Number(c.importo) ? Math.round(100 * inc / (Number(c.importo) * (1 + ivaC(c) / 100))) : 0) + '% del contratto IVA incl.') + kpi('Ancora da incassare', eur(Math.max(0, r2(num(c.importo) * (1 + ivaC(c) / 100) - inc))), 'Contratto IVA incl. ' + eur(r2(num(c.importo) * (1 + ivaC(c) / 100))) + ' − incassato ' + eur(inc)) + kpi('Margine attuale', eur(Number(c.importo) - costi), 'Costi registrati: ' + eur(costi)) + '</div><div class="stack">' +
+    card('Offerte e preventivi', docOff, '<button class="btn p sm" data-a="docOffNew" data-id="' + esc(c.id) + '">+ Documento</button>') + card('Contratto e ordini', docC, '<button class="btn p sm" data-a="docCommNew" data-id="' + esc(c.id) + '">+ Documento</button>') + card('Pagamenti e incassi', pag + fattA, '<button class="btn p sm" data-a="pagNew" data-id="' + esc(c.id) + '">+ Pagamento</button>') + card('Costi e fornitori', chipPrev + chips + chipF + cst + fRows(fP), CAT_COSTO.filter((k) => !CAT_NO_COM.includes(k[0])).map((k) => '<button class="btn ' + (k[0] === 'FORNITORE' ? 'p ' : '') + 'sm" data-a="costNewCat" data-id="' + esc(c.id) + '" data-cat="' + k[0] + '">+ ' + esc(k[1]) + '</button>').join('') + (S.admin ? '<button class="btn sm" data-a="costiParam">Parametri</button>' : '')) + '</div>';
 }
 A.pagNew = (d) => editSub({ col: 'commesse', id: d.id, key: 'pagamenti', title: 'Scadenza di pagamento', fields: pagFields(), defaults: { incassi: [] } });
 A.pagEdit = (d) => editSub({ col: 'commesse', id: d.id, key: 'pagamenti', i: d.i, title: 'Scadenza di pagamento', fields: pagFields() });
@@ -1365,7 +1393,12 @@ function tabDocumenti(c) {
   const t = tbl([{ h: 'Documento', f: (x) => '<b>' + esc(x.titolo) + '</b>' }, { h: 'Categoria', f: (x) => esc(catPath(x.categoriaId)) }, { h: 'Data', f: (x) => esc(fmtD(x.data)) }, { h: 'File', f: (x) => fileLink(x.file) }], docs, { empty: 'Nessun documento collegato a questa commessa.', row: (x) => 'data-a="docEdit" data-id="' + esc(x.id) + '" data-col="documenti"' });
   const docsTec = (c.documentiAmm || []).filter((x) => TIPI_DOC_TEC.includes(x.tipo)).sort((a, b) => String(b.data || '').localeCompare(String(a.data || '')));
   const docT = tbl(colDocComm, docsTec, { empty: 'Nessun documento caricato: progetti, valutazioni energetiche, bollette del cliente, schede tecniche dei materiali…', row: (x) => 'data-a="docCommEdit" data-id="' + esc(c.id) + '" data-x="' + esc(x.id) + '"' });
-  return card('Documenti della commessa', t, '<button class="btn p sm" data-a="docNew" data-commessa="' + esc(c.id) + '">+ Carica documento</button>') + card('Progetti e documentazione tecnica', docT, '<button class="btn p sm" data-a="docTecNew" data-id="' + esc(c.id) + '">+ Documento</button>') + fotoCard(c, 'fotoSopralluogo', 'Foto sopralluogo') + fotoCard(c, 'fotoInstallazione', 'Foto installazione');
+  const coDocs = (c.documentiAmm || []).filter((x) => x.tipo === 'CONFERMA_ORDINE').sort((a, b) => String(b.data || '').localeCompare(String(a.data || '')));
+  const coOk = coDocs.some((x) => x.file);
+  const coAvviso = coOk ? '' : '<div class="alert amber" style="margin-bottom:10px">Manca la conferma d’ordine firmata: caricala qui sotto.</div>';
+  const coT = coAvviso + tbl(colDocComm, coDocs, { empty: 'Nessuna conferma d’ordine firmata caricata.', row: (x) => 'data-a="docCommEdit" data-id="' + esc(c.id) + '" data-x="' + esc(x.id) + '"' });
+  const coCard = card('Conferma d’ordine firmata', coT, '<button class="btn p sm" data-a="docCoNew" data-id="' + esc(c.id) + '">+ Carica conferma firmata</button>');
+  return coCard + card('Documenti della commessa', t, '<button class="btn p sm" data-a="docNew" data-commessa="' + esc(c.id) + '">+ Carica documento</button>') + card('Progetti e documentazione tecnica', docT, '<button class="btn p sm" data-a="docTecNew" data-id="' + esc(c.id) + '">+ Documento</button>') + fotoCard(c, 'fotoSopralluogo', 'Foto sopralluogo') + fotoCard(c, 'fotoInstallazione', 'Foto installazione');
 }
 function tabSquadre(c) {
   const as = D('assegnazioni').filter((a) => a.commessaId === c.id).sort((a, b) => a.settimana.localeCompare(b.settimana));
@@ -2888,16 +2921,29 @@ async function loadOre(u, m) {
   try { const snap = await db.doc('ore/' + u + '/mesi/' + m).get(); S.oreAll[u + '|' + m] = { righe: (snap.exists && snap.data() && snap.data().righe) || [], loaded: true }; }
   catch (e) { S.oreAll[u + '|' + m] = { righe: [], loaded: true, err: true }; }
 }
+let oreAllInFlight = null, oreAllInFlightMese = null;
 async function loadAllOre(m, silent) {
   if (!db || !S.admin) return;
+  /* se un caricamento per lo STESSO mese è già in corso, ci si aggancia a quello invece di
+     avviarne un secondo in parallelo: il controllo periodico (ogni 60 s) e la rilettura dopo
+     una modifica di "accessi" potevano altrimenti far partire più caricamenti insieme, ognuno
+     con una raffica di richieste al backend per ogni dipendente — proprio il picco che il batch
+     qui sotto serve a evitare. La vecchia guardia !S.oreLoading non bastava, perché i
+     caricamenti silenziosi non impostano quel flag. Chi aspetta il risultato (stampa/CSV)
+     riceve comunque i dati del mese richiesto, perché ottiene lo stesso promise in corso. */
+  if (oreAllInFlight && oreAllInFlightMese === m) { if (!silent) { S.oreLoading = true; queueRender(); } return oreAllInFlight; }
   if (!silent) { S.oreLoading = true; queueRender(); }
   /* una richiesta al backend per ogni dipendente, tutte insieme, tutte le volte che questa
      pagina si aggiorna (anche ogni 60 secondi mentre resta aperta): con molte persone collegate
      è un picco di richieste simultanee che può sovraccaricare il backend. A piccoli gruppi
      invece di tutte insieme. */
-  const ids = D('accessi').filter((a) => a.dipendenteId).map((a) => a.id), BATCH = 4;
-  for (let i = 0; i < ids.length; i += BATCH) { await Promise.all(ids.slice(i, i + BATCH).map((id) => loadOre(id, m))); }
-  S.oreLoading = false; queueRender();
+  oreAllInFlightMese = m;
+  oreAllInFlight = (async () => {
+    const ids = D('accessi').filter((a) => a.dipendenteId).map((a) => a.id), BATCH = 4;
+    for (let i = 0; i < ids.length; i += BATCH) { await Promise.all(ids.slice(i, i + BATCH).map((id) => loadOre(id, m))); }
+  })();
+  try { await oreAllInFlight; }
+  finally { oreAllInFlight = null; oreAllInFlightMese = null; S.oreLoading = false; queueRender(); }
 }
 async function resolveProf() {
   if (!user || typeof user.profiles !== 'function') return;
@@ -3412,7 +3458,7 @@ const printHtml = (html, portrait, filename, cleanHdr) => {
     f.onload = () => {
       const w = f.contentWindow, dd = f.contentDocument, imgs = dd ? Array.prototype.slice.call(dd.images) : [];
       let done = false;
-      const go = () => { if (done) return; done = true; try { w.focus(); w.print(); } catch (e) { toast('Stampa non riuscita su questo dispositivo: usa “Salva PDF”.', 'err'); } setTimeout(() => { try { f.remove(); } catch (e) { /* ignora */ } }, 3000); };
+      const go = () => { if (done) return; done = true; const oldTitle = document.title; document.title = name; try { w.focus(); w.print(); } catch (e) { toast('Stampa non riuscita su questo dispositivo: usa “Salva PDF”.', 'err'); } setTimeout(() => { document.title = oldTitle; try { f.remove(); } catch (e) { /* ignora */ } }, 3000); };
       let pending = imgs.filter((im) => !im.complete).length;
       if (!pending) { setTimeout(go, 200); } else { const one = () => { if (--pending <= 0) setTimeout(go, 100); }; imgs.forEach((im) => { if (im.complete) return; im.addEventListener('load', one); im.addEventListener('error', one); }); setTimeout(go, 2000); }
     };
@@ -4825,23 +4871,35 @@ async function importaFatture(files, dir) {
    con imponibile/IVA/totale come NUMERI (sommabili in Excel), entrate/uscite separate, stato e scadenze. */
 const pnCellT = (v) => '<td style="mso-number-format:\'\\@\'">' + esc(v == null ? '' : v) + '</td>';
 const pnCellN = (v) => '<td style="mso-number-format:\'0.00\'">' + (Math.round((Number(v) || 0) * 100) / 100) + '</td>';
+/* movimenti di cassa: ogni acconto pagato è un movimento alla sua data; il saldo (fattura "già saldata") è un
+   movimento alla data del pagamento per la parte non coperta dagli acconti. Una fattura di un mese vecchio
+   pagata più tardi finisce quindi nella prima nota del mese in cui è stata pagata. */
+function movimentiCassa(fatture) {
+  const out = [];
+  fatture.forEach((f) => {
+    const base = { f: f, dataFatt: f.data, controparte: f.controparte, dir: f.dir, descr: [f.numero ? 'Fatt. ' + f.numero : '', f.descrizione || ''].filter(Boolean).join(' · ') };
+    (f.acconti || []).forEach((a) => { if (accPagato(a) && num(a.importo)) out.push(Object.assign({}, base, { dataPag: a.data, importo: num(a.importo), modalita: a.modalita || f.modalita, descr: base.descr + ' (acconto)' })); });
+    if (f.pagata) { const res = r2(num(f.tot) - accTot(f)); if (res > 0.005) out.push(Object.assign({}, base, { dataPag: f.dataPagamento || f.data, importo: res, modalita: f.modalita, senzaData: !f.dataPagamento })); }
+  });
+  return out.sort((a, b) => String(a.dataPag || '').localeCompare(String(b.dataPag || '')));
+}
 function primaNotaHtml(list, titolo) {
-  const H = ['Data', 'Tipo', 'Numero', 'Controparte', 'P.IVA', 'Imponibile', 'IVA', 'Totale', 'Entrate', 'Uscite', 'Scadenza', 'Modalità di pagamento', 'Stato', 'Data incasso/pagamento', 'Commessa', 'Descrizione'];
+  const modLab = (v) => { const k = modKey(v); return k ? lab(MODALITA, k) : ''; };
+  const H = ['Data pagamento', 'Data fattura', 'Controparte', 'Entrate', 'Uscite', 'Modalità di pagamento', 'Descrizione'];
   const head = '<tr style="font-weight:bold;background:#eeeeee">' + H.map((h) => '<th>' + esc(h) + '</th>').join('') + '</tr>';
-  const stato = (f) => f.pagata ? (f.dir === 'A' ? 'Incassata' : 'Pagata') : (f.scadenza && f.scadenza < today() ? 'Scaduta' : (f.dir === 'A' ? 'Da incassare' : 'Da pagare'));
-  const comL = (f) => { const c = f.commessaId && G('commesse', f.commessaId); return c ? commessaLabel(c) : (f.generale ? 'Spesa generale' : ''); };
-  const rows = list.map((f) => '<tr>' + [pnCellT(fmtD(f.data)), pnCellT(f.dir === 'A' ? 'Attiva (cliente)' : 'Passiva (fornitore)'), pnCellT(f.numero), pnCellT(f.controparte), pnCellT(f.piva), pnCellN(f.imponibile), pnCellN(f.iva), pnCellN(f.tot), pnCellN(f.dir === 'A' ? f.tot : 0), pnCellN(f.dir === 'A' ? 0 : f.tot), pnCellT(fmtD(f.scadenza)), pnCellT(f.modalita || ''), pnCellT(stato(f)), pnCellT(fmtD(f.dataPagamento)), pnCellT(comL(f)), pnCellT(f.descrizione)].join('') + '</tr>').join('');
-  const SB = (d, k) => sum(list.filter((f) => f.dir === d), (f) => f[k] || 0), SA = (k) => SB('A', k) + SB('P', k);
-  const tot = '<tr style="font-weight:bold;background:#eeeeee">' + [pnCellT('TOTALE'), pnCellT(''), pnCellT(''), pnCellT(''), pnCellT(''), pnCellN(SA('imponibile')), pnCellN(SA('iva')), pnCellN(SA('tot')), pnCellN(SB('A', 'tot')), pnCellN(SB('P', 'tot')), pnCellT(''), pnCellT(''), pnCellT(''), pnCellT(''), pnCellT(''), pnCellT('')].join('') + '</tr>';
+  const rows = list.map((m) => '<tr>' + [pnCellT(fmtD(m.dataPag)), pnCellT(fmtD(m.dataFatt)), pnCellT(m.controparte), pnCellN(m.dir === 'A' ? m.importo : 0), pnCellN(m.dir === 'A' ? 0 : m.importo), pnCellT(modLab(m.modalita)), pnCellT(m.descr)].join('') + '</tr>').join('');
+  const SB = (d) => sum(list.filter((m) => m.dir === d), (m) => m.importo);
+  const tot = '<tr style="font-weight:bold;background:#eeeeee">' + [pnCellT('TOTALE'), pnCellT(''), pnCellT(''), pnCellN(SB('A')), pnCellN(SB('P')), pnCellT(''), pnCellT('')].join('') + '</tr>';
   return '<h2 style="font-family:Arial">' + esc(titolo) + '</h2><table border="1" cellspacing="0" cellpadding="4" style="border-collapse:collapse;font-family:Arial;font-size:11px">' + head + rows + tot + '</table>';
 }
 const meseCap = (m) => meseLabel(m).charAt(0).toUpperCase() + meseLabel(m).slice(1);
 A.fatPrimaNota = () => {
   const mesi = []; for (let k = 0; k >= -15; k--) mesi.push(addMese(meseOggi(), k));
-  openForm({ title: 'Prima nota — scegli il mese', info: 'Esporta in Excel tutte le fatture (passive e attive) del mese scelto, in ordine di data, pronte per la commercialista.', fields: [{ k: 'mese', l: 'Mese', t: 'select', req: true, opts: mesi.map((m) => [m, meseCap(m)]) }], values: { mese: meseOggi() }, onSave: (v) => {
-    const mm = v.mese, list = D('fatture').filter((f) => String(f.data || '').slice(0, 7) === mm).sort((a, b) => String(a.data || '').localeCompare(String(b.data || '')) || String(a.numero || '').localeCompare(String(b.numero || '')));
-    if (!list.length) throw { vmsg: 'Nessuna fattura in ' + meseLabel(mm) + '.' };
-    saveXls(primaNotaHtml(list, 'Prima nota fatture — ' + meseCap(mm)), 'prima-nota-' + mm + '.xls');
+  openForm({ title: 'Prima nota — scegli il mese', info: 'Esporta in Excel gli incassi e i pagamenti effettuati nel mese scelto (acconti e saldi, anche di fatture di mesi precedenti), in ordine di data di pagamento.', fields: [{ k: 'mese', l: 'Mese', t: 'select', req: true, opts: mesi.map((m) => [m, meseCap(m)]) }], values: { mese: meseOggi() }, onSave: (v) => {
+    const mm = v.mese, list = movimentiCassa(D('fatture')).filter((m) => String(m.dataPag || '').slice(0, 7) === mm);
+    if (!list.length) throw { vmsg: 'Nessun incasso o pagamento in ' + meseLabel(mm) + '.' };
+    if (list.some((m) => m.senzaData)) toast('Alcune fatture saldate non hanno la data del pagamento: ho usato la data della fattura.', 'err');
+    saveXls(primaNotaHtml(list, 'Prima nota — incassi e pagamenti — ' + meseCap(mm)), 'prima-nota-' + mm + '.xls');
   } });
 };
 /* ---------- sincronizzazione con DocEasy ----------
@@ -4870,10 +4928,12 @@ A.fatImport = () => {
 };
 A.ftab = (d) => { S.ftab = d.t; queueRender(); };
 A.ffil = (d) => { S.ffil = d.f; queueRender(); };
-const fatFields = () => [{ k: 'numero', l: 'Numero fattura', req: true, half: true }, { k: 'data', l: 'Data', t: 'date', req: true, half: true }, { k: 'controparte', l: 'Fornitore / cliente', req: true }, { k: 'piva', l: 'P.IVA', half: true }, { k: 'scadenza', l: 'Scadenza pagamento', t: 'date', half: true }, { k: 'modalita', l: 'Modalità di pagamento', half: true }, { k: 'imponibile', l: 'Imponibile (€)', t: 'number', half: true }, { k: 'iva', l: 'IVA (€)', t: 'number', half: true }, { k: 'tot', l: 'Totale (€)', t: 'number', req: true, half: true }, { k: 'commessaId', l: 'Commessa', t: 'select', half: true, opts: D('commesse').sort((a, b) => String(b.codice).localeCompare(String(a.codice))).map((c) => [c.id, commessaLabel(c)]) }, { k: 'generale', l: 'Spesa generale (non legata a una commessa)', t: 'checkbox' }, { k: 'rate', l: 'Pagamento a rate / acconti', t: 'checkbox', half: true }, { k: 'pagata', l: 'Già saldata del tutto', t: 'checkbox', half: true }, { k: 'dataPagamento', l: 'Data del saldo', t: 'date', half: true }, { k: 'descrizione', l: 'Causale / descrizione', t: 'textarea', rows: 2 }, { k: 'note', l: 'Note', t: 'textarea', rows: 2 }, { k: 'file', l: 'File della fattura (XML o PDF)', t: 'file' }];
+/* le fatture importate da XML/DocEasy hanno la modalità come testo libero ("Bonifico", "RIBA"…): la riporto alle voci del menu */
+const modKey = (v) => { const t = String(v || '').toLowerCase(); if (!t) return ''; if (MODALITA.some((m) => m[0] === v)) return v; return t.includes('bonifico') ? 'BONIFICO' : /ri\.?ba/.test(t) ? 'RIBA' : t.includes('assegno') ? 'ASSEGNO' : t.includes('contanti') ? 'CONTANTI' : /bancomat|pagobancomat|debito/.test(t) ? 'BANCOMAT' : /carta/.test(t) ? 'CARTA' : 'ALTRO'; };
+const fatFields = () => [{ k: 'numero', l: 'Numero fattura', req: true, half: true }, { k: 'data', l: 'Data', t: 'date', req: true, half: true }, { k: 'controparte', l: 'Fornitore / cliente', req: true }, { k: 'piva', l: 'P.IVA', half: true }, { k: 'scadenza', l: 'Scadenza pagamento', t: 'date', half: true }, { k: 'modalita', l: 'Modalità di pagamento', t: 'select', half: true, opts: MODALITA }, { k: 'imponibile', l: 'Imponibile (€)', t: 'number', half: true }, { k: 'iva', l: 'IVA (€)', t: 'number', half: true }, { k: 'tot', l: 'Totale (€)', t: 'number', req: true, half: true }, { k: 'commessaId', l: 'Commessa', t: 'select', half: true, opts: D('commesse').sort((a, b) => String(b.codice).localeCompare(String(a.codice))).map((c) => [c.id, commessaLabel(c)]) }, { k: 'generale', l: 'Spesa generale (non legata a una commessa)', t: 'checkbox' }, { k: 'rate', l: 'Pagamento a rate / acconti', t: 'checkbox', half: true }, { k: 'pagata', l: 'Già saldata del tutto', t: 'checkbox', half: true }, { k: 'dataPagamento', l: 'Data del pagamento (saldo)', t: 'date', half: true }, { k: 'descrizione', l: 'Causale / descrizione', t: 'textarea', rows: 2 }, { k: 'note', l: 'Note', t: 'textarea', rows: 2 }, { k: 'file', l: 'File della fattura (XML o PDF)', t: 'file' }];
 const fatNorm = (v) => { const o = Object.assign({}, v); ['imponibile', 'iva', 'tot'].forEach((k) => { o[k] = Math.round(num(o[k]) * 100) / 100; }); if (!o.tot) o.tot = Math.round((o.imponibile + o.iva) * 100) / 100; if (!o.imponibile && o.tot && !o.iva) o.imponibile = o.tot; if (o.commessaId) o.generale = false; return o; };
 A.fatNew = () => openForm({ title: S.ftab === 'A' ? 'Nuova fattura attiva' : 'Nuova fattura passiva', wide: true, fields: fatFields(), values: { data: today() }, folder: (out) => fattPath(S.ftab === 'A' ? 'A' : 'P', out.data), onSave: (v) => put('fatture', newId('fatture'), Object.assign(fatNorm(v), { dir: S.ftab === 'A' ? 'A' : 'P', importatoIl: today() })) });
-A.fatEdit = (d) => { const x = G('fatture', d.id); if (!x) return; const fields = [{ k: 'dir', l: 'Tipo di fattura', t: 'select', req: true, half: true, opts: [['P', 'Passiva (fornitore)'], ['A', 'Attiva (cliente)']], hint: 'Spostala tra passive e attive se è stata classificata nel modo sbagliato: la scelta viene mantenuta anche dopo la sincronizzazione con DocEasy.' }].concat(fatFields()); openForm({ title: 'Fattura ' + (x.numero || ''), wide: true, fields: fields, values: x, folder: fattPath(x.dir, x.data), onSave: (v) => { const nd = v.dir === 'A' ? 'A' : 'P', o = fatNorm(v); o.dir = nd; if (nd !== x.dir) o.dirFix = true; return patch('fatture', x.id, o); }, onDelete: () => remove('fatture', x.id) }); };
+A.fatEdit = (d) => { const x = G('fatture', d.id); if (!x) return; const fields = [{ k: 'dir', l: 'Tipo di fattura', t: 'select', req: true, half: true, opts: [['P', 'Passiva (fornitore)'], ['A', 'Attiva (cliente)']], hint: 'Spostala tra passive e attive se è stata classificata nel modo sbagliato: la scelta viene mantenuta anche dopo la sincronizzazione con DocEasy.' }].concat(fatFields()); openForm({ title: 'Fattura ' + (x.numero || ''), wide: true, fields: fields, values: Object.assign({}, x, { modalita: modKey(x.modalita) }), folder: fattPath(x.dir, x.data), onSave: (v) => { const nd = v.dir === 'A' ? 'A' : 'P', o = fatNorm(v); o.dir = nd; if (nd !== x.dir) o.dirFix = true; return patch('fatture', x.id, o); }, onDelete: () => remove('fatture', x.id) }); };
 function vFatture() {
   if (S.tab === 'A' || S.tab === 'P') { S.ftab = S.tab; S.tab = null; }
   const ftab = S.ftab === 'A' ? 'A' : 'P';
