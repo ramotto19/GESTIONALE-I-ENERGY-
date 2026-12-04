@@ -94,7 +94,7 @@ export function parseFatture(xml: string, dir: 'P' | 'A', oggi: string): Fattura
   const head = kids(root, 'FatturaElettronicaHeader')[0];
   const ced = anag(head && dig(head, 'CedentePrestatore')[0]), ces = anag(head && dig(head, 'CessionarioCommittente')[0]);
   const out = kids(root, 'FatturaElettronicaBody').map((b) => {
-    const dg = 'DatiGenerali/DatiGeneraliDocumento/', td = tx(b, dg + 'TipoDocumento'), sg = td === 'TD04' ? -1 : 1;
+    const dg = 'DatiGenerali/DatiGeneraliDocumento/', td = tx(b, dg + 'TipoDocumento'), sg = (td === 'TD04' || td === 'TD08') ? -1 : 1;
     const riep = dig(b, 'DatiBeniServizi/DatiRiepilogo');
     const imp = riep.reduce((t, r) => t + num(tx(r, 'ImponibileImporto')), 0), iva = riep.reduce((t, r) => t + num(tx(r, 'Imposta')), 0);
     const tot = num(tx(b, dg + 'ImportoTotaleDocumento')) || (imp + iva);
