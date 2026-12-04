@@ -133,11 +133,12 @@ async function sync() {
       while (i < nuovi.length) {
         if (Date.now() - t0 > BUDGET_MS) { st.restanti += nuovi.length - i; return; }
         const d = nuovi[i++], deId = `${dir}:${d.id}`;
+        let raw = new Uint8Array(0);
         try {
           const f = await fetch(`${base}/api/${seg}/${d.id}/file`, { headers: H });
           if (!f.ok) throw new Error(`file ${f.status}`);
           // lo Swagger dichiara un JSON base64, ma può arrivare anche il file grezzo: gestiamo entrambi
-          let raw = new Uint8Array(await f.arrayBuffer());
+          raw = new Uint8Array(await f.arrayBuffer());
           if (raw[0] === 0x22) raw = b64ToBytes(JSON.parse(new TextDecoder().decode(raw)));
           else if (raw[0] !== 0x3c && raw[0] !== 0x30) { try { raw = b64ToBytes(new TextDecoder().decode(raw)); } catch { /* resta com'è */ } }
           for (const r of parseFatture(xmlDaBytes(raw), dir, oggi)) {
@@ -169,7 +170,11 @@ async function sync() {
             st.nuove++;
           }
         } catch (e) {
-          st.errori++; if (errDettagli.length < 10) errDettagli.push(`${deId}: ${(e as Error).message}`);
+          st.errori++;
+          if (errDettagli.length < 10) {
+            const ini = Array.from(raw.slice(0, 24)).map((x) => (x >= 32 && x < 127 ? String.fromCharCode(x) : '.')).join('');
+            errDettagli.push(`${deId}: ${(e as Error).message} [${raw.length} byte, inizia con "${ini}", file ${d.nomefile ?? '?'}]`);
+          }
         }
       }
     }));

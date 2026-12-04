@@ -50,15 +50,31 @@ export const MOD_PAG: Record<string, string> = {
   MP21: 'SEPA DD B2B', MP22: 'Trattenuta su somme già riscosse', MP23: 'PagoPA',
 };
 
-/** Estrae l'XML anche da un .p7m (firma CAdES con l'XML in chiaro dentro). */
+/** Estrae l'XML anche da un .p7m (firma CAdES con l'XML in chiaro dentro).
+ *  Nei .p7m grandi l'XML è spezzato in blocchi da ~1000 byte, ognuno preceduto da una piccola intestazione binaria
+ *  (04 82 xx xx, 04 81 xx oppure 04 xx): il byte 0x04 non può comparire in un XML valido, quindi si tolgono
+ *  queste intestazioni prima di leggere il testo. */
 export function xmlDaBytes(bytes: Uint8Array): string {
-  const txt = new TextDecoder('utf-8').decode(bytes), re = /<\/(?:[A-Za-z0-9_]+:)?FatturaElettronica>/g;
+  const txt0 = new TextDecoder('latin1').decode(bytes);
+  let s0 = txt0.indexOf('<?xml'); const s1 = txt0.search(/<(?:[A-Za-z0-9_]+:)?FatturaElettronica[\s>]/);
+  if (s0 < 0 || (s1 >= 0 && s0 > s1)) s0 = s1;
+  const grezzo = bytes.subarray(Math.max(s0, 0));
+  const pulito: number[] = [];
+  for (let i = 0; i < grezzo.length; i++) {
+    const b = grezzo[i];
+    if (b === 0x04 && i + 1 < grezzo.length) {
+      const l = grezzo[i + 1];
+      if (l === 0x82) { i += 3; continue; }
+      if (l === 0x81) { i += 2; continue; }
+      if (l < 0x80) { i += 1; continue; }
+    }
+    pulito.push(b);
+  }
+  const txt = new TextDecoder('utf-8').decode(Uint8Array.from(pulito)), re = /<\/(?:[A-Za-z0-9_]+:)?FatturaElettronica>/g;
   let end = -1, m: RegExpExecArray | null;
   while ((m = re.exec(txt))) end = m.index + m[0].length;
-  if (end < 0) throw new Error('Non è una fattura elettronica');
-  let st = txt.indexOf('<?xml'); const st2 = txt.search(/<(?:[A-Za-z0-9_]+:)?FatturaElettronica[\s>]/);
-  if (st < 0 || st > st2) st = st2;
-  return txt.slice(st, end);
+  if (end < 0 || s0 < 0) throw new Error('Non è una fattura elettronica');
+  return txt.slice(0, end);
 }
 
 export type Fattura = {
