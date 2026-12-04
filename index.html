@@ -2055,7 +2055,7 @@ function vPreventivo() {
     + '<td><input data-in="cliEdit" data-i="' + i + '" data-k="um" value="' + esc(v.um) + '" placeholder="pz"></td>'
     + '<td class="n"><input data-in="cliEdit" data-i="' + i + '" data-k="pu" value="' + esc(v.pu) + '"></td>'
     + '<td class="n" id="cli_' + v.id + '">' + eur2(clienteRiga(v)) + '</td>'
-    + '<td class="n"><button class="xb" data-a="cliDel" data-i="' + i + '" aria-label="Togli">×</button></td></tr>'
+    + '<td class="n" style="white-space:nowrap"><button class="xb" data-a="cliMove" data-i="' + i + '" data-dir="-1"' + (i === 0 ? ' disabled style="opacity:.3"' : '') + ' aria-label="Sposta su" title="Sposta su">▲</button><button class="xb" data-a="cliMove" data-i="' + i + '" data-dir="1"' + (i === (d.cliente || []).length - 1 ? ' disabled style="opacity:.3"' : '') + ' aria-label="Sposta giù" title="Sposta giù">▼</button><button class="xb" data-a="cliDel" data-i="' + i + '" aria-label="Togli">×</button></td></tr>'
     + '<tr class="drow"><td colspan="6">' + (v.pct != null ? '<div class="small muted" style="margin-bottom:4px">Importo = <input type="number" step="any" inputmode="decimal" data-in="cliEdit" data-i="' + i + '" data-k="pct" value="' + esc(v.pct) + '" style="width:64px;display:inline-block;padding:3px 6px"> % sul totale delle altre righe, aggiornato in automatico.' + (v.puAuto === false ? ' <button class="btn sm" data-a="cliPuAuto" data-i="' + i + '">Ricalcola automatico</button>' : '') + '</div>' : '') + (v.scaglioni ? '<div class="small muted" style="margin-bottom:4px">Prezzo €/kW calcolato in automatico dalla potenza (scaglione' + (num(v.ricPct) ? ' + ricarico ' + num(v.ricPct) + '%' : ', margine già incluso') + '), modificabile a mano.' + (v.puAuto === false ? ' <button class="btn sm" data-a="cliPuAuto" data-i="' + i + '">Ricalcola automatico</button>' : '') + '</div>' : '') + '<textarea data-in="cliEdit" data-i="' + i + '" data-k="descrEstesa" rows="2" placeholder="Descrizione estesa (sotto la voce nel PDF cliente)">' + esc(v.descrEstesa || '') + '</textarea><label class="incl"><input type="checkbox" data-in="cliChk" data-i="' + i + '" data-k="incluso"' + (v.incluso ? ' checked' : '') + ' style="width:auto"> <span>Includi nelle altre voci: non la mostra come riga separata, il prezzo si spalma sulle altre.</span></label></td></tr>').join('');
   const cliTable = (d.cliente && d.cliente.length) ? '<div class="prevwrap"><table class="prevtbl">' + cliHead + '<tbody>' + cliBody + '</tbody></table></div>' : '<div class="empty" style="margin:4px 0">Nessuna riga. Aggiungi le righe come le vedrà il cliente.</div>';
   const tipi = D('tipiLavoro').sort(byStr((x) => x.nome));
@@ -2218,6 +2218,11 @@ A.cliAddListino = () => {
   /* prezzo cliente: quello indicato nel listino; se vuoto, costo + ricarico cliente (o il costo stesso se il margine è già incluso) */
   const pu = (it.pu !== '' && it.pu != null) ? num(it.pu) : (num(it.cu) ? r2(num(it.cu) * (it.ricIncluso ? 1 : 1 + num(cd().ricaricoCliente) / 100)) : '');
   S.prev.cliente.push({ id: uid(), nome: it.nome, um: it.um || '', q: 1, pu: pu, descrEstesa: descrStd(it), incluso: false, inPrev: true }); queueRender();
+};
+A.cliMove = (d) => {
+  const arr = S.prev && S.prev.cliente, i = +d.i, j = i + (+d.dir);
+  if (!arr || j < 0 || j >= arr.length) return;
+  const t = arr[i]; arr[i] = arr[j]; arr[j] = t; queueRender();
 };
 A.cliDel = (d) => { if (S.prev && S.prev.cliente) { S.prev.cliente.splice(+d.i, 1); queueRender(); } };
 /* Preventivo cliente predefinito per una tipologia di lavoro: custom della tipologia, altrimenti
