@@ -1276,7 +1276,42 @@ const COSTO_DESCR = (cat, v) => {
   if (cat === 'BATTERIA') return 'Batteria di accumulo ' + num(v.kwh) + ' kWh';
   return '';
 };
-function costoFields(cat, c) {
+/* ---- IVA nei costi: l'importo "di lavoro" (totali, margini, commessa) è sempre IVA esclusa. Per le voci
+   inserite a mano (fattura/preventivo fornitore, pedaggi, energia da fattura) si può indicare se la cifra
+   scritta è IVA esclusa o inclusa e l'aliquota: l'IVA esclusa si ricava da sola e si vede anche l'IVA e il totale IVA inclusa. */
+const CAT_IVA = ['FORNITORE', 'PEDAGGI', 'ENERGIA'], IVA_DEF = 22;
+function ivaCostoFields(cat, fields) {
+  if (!CAT_IVA.includes(cat)) return fields;
+  const add = [{ k: 'ivaModo', l: 'L’importo inserito è', t: 'select', half: true, opts: [['ESCL', 'IVA esclusa'], ['INCL', 'IVA inclusa']] }, { k: 'ivaPerc', l: 'Aliquota IVA %', t: 'number', half: true, def: IVA_DEF, hint: 'I totali e i margini usano sempre l’importo IVA esclusa.' }];
+  const j = fields.findIndex((f) => f.k === 'file');
+  return j < 0 ? fields.concat(add) : fields.slice(0, j).concat(add, fields.slice(j));
+}
+function applyIvaCosto(it, cat, typed0) {
+  if (!CAT_IVA.includes(cat)) return it;
+  const p = (it.ivaPerc != null && it.ivaPerc !== '') ? num(it.ivaPerc) : IVA_DEF;
+  it.ivaPerc = p;
+  if (it.ivaModo === 'INCL' && num(typed0) > 0) { it.importoInserito = num(typed0); it.importo = r2(num(typed0) / (1 + p / 100)); }
+  else { it.ivaModo = 'ESCL'; delete it.importoInserito; }
+  return it;
+}
+/* nel modulo di modifica si mostra la cifra come l'aveva scritta chi l'ha inserita */
+const prepIvaCosto = (it) => (it && it.ivaModo === 'INCL' && it.importoInserito != null) ? Object.assign({}, it, { importo: it.importoInserito }) : it;
+const costoIvaPerc = (v) => (v && CAT_IVA.includes(v.categoria || 'FORNITORE') && v.ivaPerc != null && v.ivaPerc !== '') ? num(v.ivaPerc) : null;
+const costoIvaIncl = (v) => { const p = costoIvaPerc(v), e = costoImporto(v); return p == null ? e : r2(e * (1 + p / 100)); };
+const ivaSub = (v) => { const p = costoIvaPerc(v); return p == null ? '' : '<div class="small muted">+ IVA ' + p + '% = ' + eur2(costoIvaIncl(v)) + ' IVA incl.</div>'; };
+function liveIvaForm(cat) {
+  const f = document.getElementById('mform'); if (!f || !CAT_IVA.includes(cat) || !f.querySelector('.fgrid')) return;
+  const box = document.createElement('div'); box.id = 'ivabox'; box.className = 'hint'; box.style.cssText = 'font-weight:700;margin-top:10px'; f.querySelector('.fgrid').after(box);
+  const val = (k) => { const e = document.getElementById('f_' + k); return e ? e.value.trim() : ''; };
+  const upd = () => {
+    const t = num(val('importo')), p = val('ivaPerc') === '' ? IVA_DEF : num(val('ivaPerc')), incl = val('ivaModo') === 'INCL';
+    const esc_ = incl ? r2(t / (1 + p / 100)) : r2(t), iva = incl ? r2(t - esc_) : r2(esc_ * p / 100);
+    box.textContent = t > 0 ? 'IVA esclusa ' + eur2(esc_) + ' · IVA ' + p + '% ' + eur2(iva) + ' · IVA inclusa ' + eur2(esc_ + iva) : '';
+  };
+  f.addEventListener('input', upd); f.addEventListener('change', upd); upd();
+}
+function costoFields(cat, c) { return ivaCostoFields(cat, costoFieldsBase(cat, c)); }
+function costoFieldsBase(cat, c) {
   const d = cd(), mezzi = D('mezzi').filter((m) => m.attivo !== false && m.tipo !== 'ATTREZZATURA').sort(byStr((x) => x.descrizione)).map((m) => [m.id, mezzoLabel(m)]);
   if (cat === 'MANODOPERA') return [{ k: 'data', l: 'Data', t: 'date', half: true }, { k: 'lavoratori', l: 'N. lavoratori', t: 'number', req: true, half: true }, { k: 'giorni', l: 'N. giorni feriali', t: 'number', req: true, half: true }, { k: 'tariffa', l: 'Costo per lavoratore al giorno (€)', t: 'number', req: true, half: true, hint: 'Predefinito ' + eur(d.tariffaGiorno) + ' (si cambia da “Parametri”, o qui solo per questa voce).' }, { k: 'giorniWe', l: 'N. giorni weekend/festivi', t: 'number', half: true, hint: 'Lasciare 0 se non ce ne sono.' }, { k: 'magg', l: 'Maggiorazione weekend/festivi %', t: 'number', half: true, hint: 'Predefinita ' + d.maggWeekend + '%.' }, { k: 'descrizione', l: 'Descrizione (facoltativa)' }];
   if (cat === 'FV' || cat === 'POMPA') return [{ k: 'data', l: 'Data', t: 'date', half: true }, { k: 'kw', l: 'Potenza (kW)', t: 'number', req: true, half: true }, { k: 'prezzoKw', l: 'Costo €/kW', t: 'number', req: true, half: true, hint: 'Si compila da solo dagli scaglioni in base alla potenza; puoi correggerlo.' }, { k: 'descrizione', l: 'Descrizione (facoltativa)' }];
@@ -1322,7 +1357,7 @@ function costoForm(cid, cat, i) {
      tu l'abbia scritta a mano (allora resta la tua). */
   const oldCosto = nuovo ? {} : ((G('commesse', cid).costi || [])[+i] || {});
   const map = (it) => {
-    it.categoria = cat; it.importo = calcCosto(cat, it);
+    it.categoria = cat; const typed0 = num(it.importo); it.importo = calcCosto(cat, it); applyIvaCosto(it, cat, typed0);
     if (['MANODOPERA', 'CARBURANTE', 'ENERGIA', 'FV', 'POMPA', 'BATTERIA'].includes(cat)) { const oldAuto = COSTO_DESCR(cat, oldCosto); if (!it.descrizione || it.descrizione === oldAuto) it.descrizione = COSTO_DESCR(cat, it); }
     if (cat === 'ENERGIA' && !it.descrizione) it.descrizione = 'Energia';
     return it;
@@ -1332,8 +1367,8 @@ function costoForm(cid, cat, i) {
      collegate ne sono la scomposizione e non si sommano due volte — vedi costiC). */
   const fattP = fattureCom(cid, 'P');
   const fattFld = fattP.length ? [{ k: 'fatturaId', l: 'Fattura fornitore collegata (facoltativa)', t: 'select', opts: [['', '— nessuna —']].concat(fattP.map((f) => [f.id, (f.controparte || 'Fornitore') + ' · ' + (f.numero || '') + ' · ' + eur2(f.imponibile)])), hint: 'Collega questa voce alla fattura che la comprende: la fattura spesso include più costi.' }] : [];
-  editSub({ col: 'commesse', id: cid, key: 'costi', i: nuovo ? null : i, title: lab(CAT_COSTO, cat), info, fields: costoFields(cat, c).concat(fattFld), defaults, map, folder: ['Commesse', commessaLabel(c), 'Costi'] });
-  liveCostoForm(cat, nuovo);
+  editSub({ col: 'commesse', id: cid, key: 'costi', i: nuovo ? null : i, title: lab(CAT_COSTO, cat), info, fields: costoFields(cat, c).concat(fattFld), defaults, map, prep: prepIvaCosto, folder: ['Commesse', commessaLabel(c), 'Costi'] });
+  liveCostoForm(cat, nuovo); liveIvaForm(cat);
 }
 A.costNewCat = (d) => costoForm(d.id, d.cat, null);
 A.costNew = (d) => costoForm(d.id, d.cat || 'FORNITORE', null);
@@ -1351,7 +1386,7 @@ function tabEconomia(c) {
   ], c.pagamenti || [], { empty: 'Nessuna scadenza di pagamento. Aggiungi acconto, SAL e saldo.' });
   const diffCosto = (x) => { if (!x.daPreventivo || x.importoPreventivo == null) return ''; const dlt = r2(num(x.importo) - num(x.importoPreventivo)); if (!dlt) return '<div class="small" style="color:var(--mu)">in linea col preventivo</div>'; const up = dlt > 0; return '<div class="small" style="color:' + (up ? 'var(--red-tx)' : 'var(--green-tx,#2e7d32)') + '">' + (up ? '+' : '−') + eur(Math.abs(dlt)) + (up ? ' sopra' : ' sotto') + ' preventivo</div>'; };
   const fattLabel = (fid) => { const f = fid && G('fatture', fid); return f ? ('fatt. ' + (f.numero || '') + (f.controparte ? ' · ' + f.controparte : '')) : ''; };
-  const cst = tbl([{ h: 'Voce', f: (x) => '<b>' + esc(x.descrizione || lab(CAT_COSTO, x.categoria || 'FORNITORE')) + '</b>' + (x.daPreventivo ? ' <span class="badge" style="font-size:10px">da preventivo</span>' : '') + '<div class="small muted">' + esc([x.fornitore, x.numeroFattura ? 'fatt. ' + x.numeroFattura : ''].filter(Boolean).join(' · ')) + '</div>' + (x.fatturaId ? '<div class="small" style="color:var(--mu)">↳ compreso in ' + esc(fattLabel(x.fatturaId)) + '</div>' : '') }, { h: 'Tipo', f: (x) => stBadge(CAT_COSTO, x.categoria || 'FORNITORE') }, { h: 'Preventivato', r: true, f: (x) => (x.daPreventivo && x.importoPreventivo != null) ? eur(x.importoPreventivo) : '—' }, { h: 'Reale', r: true, f: (x) => '<b>' + eur(x.importo) + '</b>' + diffCosto(x) }, { h: 'File', f: (x) => fileLink(x.file) }], c.costi || [], { empty: 'Nessun costo registrato. Aggiungi fatture, pedaggi, carburante, energia o manodopera.', row: (x, i) => 'data-a="costEdit" data-id="' + esc(c.id) + '" data-i="' + i + '"' });
+  const cst = tbl([{ h: 'Voce', f: (x) => '<b>' + esc(x.descrizione || lab(CAT_COSTO, x.categoria || 'FORNITORE')) + '</b>' + (x.daPreventivo ? ' <span class="badge" style="font-size:10px">da preventivo</span>' : '') + '<div class="small muted">' + esc([x.fornitore, x.numeroFattura ? 'fatt. ' + x.numeroFattura : ''].filter(Boolean).join(' · ')) + '</div>' + (x.fatturaId ? '<div class="small" style="color:var(--mu)">↳ compreso in ' + esc(fattLabel(x.fatturaId)) + '</div>' : '') }, { h: 'Tipo', f: (x) => stBadge(CAT_COSTO, x.categoria || 'FORNITORE') }, { h: 'Preventivato', r: true, f: (x) => (x.daPreventivo && x.importoPreventivo != null) ? eur(x.importoPreventivo) : '—' }, { h: 'Reale (IVA escl.)', r: true, f: (x) => '<b>' + eur(x.importo) + '</b>' + ivaSub(x) + diffCosto(x) }, { h: 'File', f: (x) => fileLink(x.file) }], c.costi || [], { empty: 'Nessun costo registrato. Aggiungi fatture, pedaggi, carburante, energia o manodopera.', row: (x, i) => 'data-a="costEdit" data-id="' + esc(c.id) + '" data-i="' + i + '"' });
   const fP = fattureCom(c.id, 'P'), fA = fattureCom(c.id, 'A');
   const collegatiFat = (fid) => (c.costi || []).filter((x) => x.fatturaId === fid);
   const breakdownCol = { h: 'Costi collegati', r: true, f: (f) => { if (f.dir !== 'P') return ''; const lk = collegatiFat(f.id); if (!lk.length) return '<span class="muted">—</span>'; const s = r2(sum(lk, (x) => num(x.importo))), diff = r2(s - num(f.imponibile)); return eur2(s) + ' · ' + lk.length + (lk.length === 1 ? ' voce' : ' voci') + (Math.abs(diff) > 0.01 ? ' <span class="badge red" style="font-size:10px">scostamento ' + eur2(diff) + '</span>' : ' <span class="badge green" style="font-size:10px">quadra</span>'); } };
@@ -1971,17 +2006,18 @@ function vPreventivo() {
   const metrica = (label, val, id) => '<div class="mcard"><div class="small muted" style="margin-bottom:2px">' + esc(label) + '</div><b id="' + id + '" style="font-size:15px">' + val + '</b></div>';
   const optCat = (idSel) => '<select id="' + idSel + '"><option value="">— dal listino —</option>' + cat.map((it, j) => '<option value="' + j + '">' + esc(it.nome) + (it.um ? ' (' + esc(it.um) + ')' : '') + '</option>').join('') + '</select>';
   /* ---- AREA INTERNA (riservata): costi a categorie, stesse regole della commessa. ---- */
-  const costHead = '<thead><tr><th>Voce di costo</th><th>Tipo</th><th class="n">Importo</th><th></th></tr></thead>';
+  const costHead = '<thead><tr><th>Voce di costo</th><th>Tipo</th><th class="n">Importo IVA escl.</th><th></th></tr></thead>';
   const costBody = (d.costi || []).map((v, i) =>
     '<tr data-a="pCostEdit" data-i="' + i + '" style="cursor:pointer"><td><b>' + esc(v.descrizione || labCostoPrev(v.categoria || 'PEDAGGI')) + '</b>' + (v.data ? '<div class="small muted">' + esc(fmtD(v.data)) + '</div>' : '') + '</td>'
     + '<td>' + badgeCostoPrev(v.categoria || 'PEDAGGI') + '</td>'
-    + '<td class="n">' + eur2(costoImporto(v)) + '</td>'
+    + '<td class="n">' + eur2(costoImporto(v)) + ivaSub(v) + '</td>'
     + '<td class="n"><button class="xb" data-a="pCostDel" data-i="' + i + '" aria-label="Togli">×</button></td></tr>').join('');
   const costTable = (d.costi && d.costi.length) ? '<div class="prevwrap"><table class="prevtbl">' + costHead + '<tbody>' + costBody + '</tbody></table></div>' : '<div class="empty" style="margin:4px 0">Nessun costo. Aggiungi i tuoi costi (anche una sola riga "Preventivo fornitore" per i materiali).</div>';
   const addCost = '<div class="row" style="flex-wrap:wrap;gap:6px;align-items:center;margin:10px 0 0">' + CAT_COSTO.map((k) => '<button class="btn ' + (k[0] === 'FORNITORE' ? 'p ' : '') + 'sm" data-a="pCostNew" data-cat="' + k[0] + '">+ ' + esc(labCostoPrev(k[0])) + '</button>').join('') + (S.admin ? '<button class="btn sm" data-a="costiParam">Parametri</button>' : '') + '</div>';
   const addCostList = cat.length ? '<div class="row" style="flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0 0"><span class="small muted">Dal listino:</span><select id="prevPickCostoListino"><option value="">— scegli —</option>' + cat.map((it, j) => '<option value="' + j + '">' + esc(it.nome) + (it.um ? ' (' + esc(it.um) + ')' : '') + '</option>').join('') + '</select><button class="btn sm" data-a="pCostAddListino">+ Dal listino</button><button class="btn sm" data-a="listinoCat">Gestisci listino</button></div>' : '';
   const riepInterno = '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:12px">'
-    + metrica('Totale costi', eur2(T.costi), 'prevCosti')
+    + metrica('Totale costi (IVA esclusa)', eur2(T.costi), 'prevCosti')
+    + ((d.costi || []).some((v) => costoIvaPerc(v) != null) ? metrica('Totale costi IVA inclusa', eur2(r2((d.costi || []).reduce((a, v) => a + costoIvaIncl(v), 0))), 'prevCostiIva') : '')
     + metrica('Utile stimato', eur2(T.utile), 'prevUtile')
     + metrica('Margine effettivo', T.margineEff + '%', 'prevMargEff')
     + metrica('Ricarico medio', T.ricMed + '%', 'prevRicMed')
@@ -2063,7 +2099,7 @@ function prevRecalc() {
   applyPct(d);
   (d.cliente || []).forEach((v, i) => { const e = document.getElementById('cli_' + v.id); if (e) e.textContent = eur2(clienteRiga(v)); if (v.pct != null) { const pe = document.querySelector('[data-in="cliEdit"][data-i="' + i + '"][data-k="pu"]'); if (pe && document.activeElement !== pe) pe.value = v.pu; } });
   const T = prevTotals(d), set = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = eur2(val); };
-  set('prevCosti', T.costi); set('prevImp', T.imp); set('prevNetto', T.netto); set('prevIva', T.iva); set('prevTot', T.tot); set('prevUtile', T.utile);
+  set('prevCostiIva', r2((d.costi || []).reduce((a, v) => a + costoIvaIncl(v), 0))); set('prevCosti', T.costi); set('prevImp', T.imp); set('prevNetto', T.netto); set('prevIva', T.iva); set('prevTot', T.tot); set('prevUtile', T.utile);
   const si = document.getElementById('prevSpalmaInfo'); if (si) { const tg = spalmaTarget(d, T); si.textContent = 'Imponibile da raggiungere ' + eur2(tg.imp) + ' (ora ' + eur2(T.imp) + ')'; }
   const es = document.getElementById('prevSconto'); if (es) es.textContent = '− ' + eur2(T.sconto);
   const me = document.getElementById('prevMargEff'); if (me) me.textContent = T.margineEff + '%';
@@ -2078,7 +2114,7 @@ const labCostoPrev = (cat) => cat === 'FORNITORE' ? 'Preventivo fornitore' : lab
 const badgeCostoPrev = (cat) => cat === 'FORNITORE' ? bd('Preventivo fornitore', tone(CAT_COSTO, 'FORNITORE')) : stBadge(CAT_COSTO, cat);
 /* campi del form costo nel contesto preventivo: per FORNITORE niente "n. fattura/data fattura". */
 function costoFieldsPrev(cat, c) {
-  if (cat === 'FORNITORE') return [{ k: 'fornitore', l: 'Fornitore', req: true, half: true }, { k: 'numeroFattura', l: 'Riferimento offerta (facoltativo)', half: true }, { k: 'descrizione', l: 'Descrizione', req: true }, { k: 'data', l: 'Data', t: 'date', half: true }, { k: 'importo', l: 'Importo (€)', t: 'number', req: true, half: true }, { k: 'file', l: 'Preventivo / offerta del fornitore (file)', t: 'file' }];
+  if (cat === 'FORNITORE') return ivaCostoFields('FORNITORE', [{ k: 'fornitore', l: 'Fornitore', req: true, half: true }, { k: 'numeroFattura', l: 'Riferimento offerta (facoltativo)', half: true }, { k: 'descrizione', l: 'Descrizione', req: true }, { k: 'data', l: 'Data', t: 'date', half: true }, { k: 'importo', l: 'Importo (€)', t: 'number', req: true, half: true }, { k: 'file', l: 'Preventivo / offerta del fornitore (file)', t: 'file' }]);
   return costoFields(cat, c);
 }
 function prevCostoForm(cat, i, preset) {
@@ -2094,14 +2130,14 @@ function prevCostoForm(cat, i, preset) {
   /* solo per voci nuove: opzione per generare subito anche la riga al cliente, col ricarico. */
   const extra = nuovo ? [{ k: '_addCli', l: 'Aggiungi anche al preventivo cliente', t: 'checkbox' }, { k: '_ricCli', l: 'Ricarico cliente %', t: 'number', half: true, def: d.ricaricoCliente, hint: 'Prezzo cliente = costo × (1 + ricarico).' }] : [];
   openForm({
-    title: labCostoPrev(cat), fields: costoFieldsPrev(cat, c || {}).concat(extra), values: cur,
+    title: labCostoPrev(cat), fields: costoFieldsPrev(cat, c || {}).concat(extra), values: prepIvaCosto(cur),
     folder: c ? cliFolder(c).concat(['Offerte e preventivi', 'Costi interni']) : undefined,
     onSave: async (v) => {
       const addCli = !!v._addCli, ric = num(v._ricCli);
       let item = Object.assign({}, cur, v);
       delete item._addCli; delete item._ricCli;
       item.categoria = cat;
-      item.importo = calcCosto(cat, item);
+      const typed0 = num(item.importo); item.importo = calcCosto(cat, item); applyIvaCosto(item, cat, typed0);
       if (['MANODOPERA', 'CARBURANTE', 'ENERGIA', 'FV', 'POMPA', 'BATTERIA'].includes(cat)) { const oldAuto = COSTO_DESCR(cat, cur); if (!item.descrizione || item.descrizione === oldAuto) item.descrizione = COSTO_DESCR(cat, item); }
       if (cat === 'ENERGIA' && !item.descrizione) item.descrizione = 'Energia';
       migraPrev(S.prev);
@@ -2115,7 +2151,7 @@ function prevCostoForm(cat, i, preset) {
       closeModal(); queueRender();
     }
   });
-  liveCostoForm(cat, nuovo);
+  liveCostoForm(cat, nuovo); liveIvaForm(cat);
 }
 A.pCostNew = (d) => prevCostoForm(d.cat || 'FORNITORE', null);
 A.pCostEdit = (d) => { const v = S.prev && S.prev.costi[+d.i]; if (v) prevCostoForm(v.categoria || 'PEDAGGI', +d.i); };
