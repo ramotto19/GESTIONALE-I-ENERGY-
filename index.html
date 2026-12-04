@@ -2060,7 +2060,7 @@ function vPreventivo() {
   const cliTable = (d.cliente && d.cliente.length) ? '<div class="prevwrap"><table class="prevtbl">' + cliHead + '<tbody>' + cliBody + '</tbody></table></div>' : '<div class="empty" style="margin:4px 0">Nessuna riga. Aggiungi le righe come le vedrà il cliente.</div>';
   const tipi = D('tipiLavoro').sort(byStr((x) => x.nome));
   const tipiConSist = tipi.filter((t) => (t.sistemi || []).length);
-  const addTipo = (tipiConSist.length || (S.admin && tipi.length)) ? '<div class="row" style="flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0 0">' + (tipiConSist.length ? '<span class="small muted">Sistema salvato:</span><select id="prevPickTipo"><option value="">— scegli —</option>' + tipiConSist.map((t) => '<optgroup label="' + esc(t.nome) + '">' + t.sistemi.map((sx) => '<option value="' + esc(t.id) + '|' + esc(sx.id) + '">' + esc(t.nome) + ' — ' + esc(sx.nome) + '</option>').join('') + '</optgroup>').join('') + '</select><button class="btn sm p" data-a="cliAddTipo">+ Aggiungi sistema</button>' : '') + (S.admin ? '<button class="btn sm" data-a="prevSalvaSistema">Salva questo preventivo come sistema</button>' : '') + '<span class="small muted">voci, descrizioni e costi salvati, poi modificabili</span></div>' : '';
+  const addTipo = (tipiConSist.length || (S.admin && tipi.length)) ? '<div class="row" style="flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0 0">' + (tipiConSist.length ? '<span class="small muted">Sistema salvato:</span><select id="prevPickTipo"><option value="">— scegli —</option>' + tipiConSist.map((t) => '<optgroup label="' + esc(t.nome) + '">' + t.sistemi.map((sx) => '<option value="' + esc(t.id) + '|' + esc(sx.id) + '">' + esc(t.nome) + ' — ' + esc(sx.nome) + '</option>').join('') + '</optgroup>').join('') + '</select><button class="btn sm p" data-a="cliAddTipo">+ Aggiungi sistema</button>' + (S.admin ? '<button class="btn sm" data-a="prevModSistema">Modifica sistema</button>' : '') : '') + (S.admin ? '<button class="btn sm" data-a="prevSalvaSistema">Salva questo preventivo come sistema</button>' : '') + '<span class="small muted">voci, descrizioni e costi salvati, poi modificabili</span></div>' : '';
   const addCli = '<div class="row" style="flex-wrap:wrap;gap:6px;align-items:center;margin:10px 0 0"><span class="small muted">Aggiungi una riga:</span>' + optCat('prevPickCli') + '<button class="btn sm p" data-a="cliAddListino">+ Dal listino</button><button class="btn sm" data-a="cliAdd">+ Riga libera</button><button class="btn sm" data-a="listinoCat">Gestisci listino</button></div>' + addTipo;
   const cliPrev = '<section class="zprev zcli">'
     + '<div class="ch" style="align-items:flex-start"><div><h2 style="margin:0">📄 Preventivo cliente</h2><div class="small muted">Le righe come le vede il cliente: indipendenti dai costi qui sopra.</div></div>'
@@ -2257,6 +2257,24 @@ A.prevSalvaSistema = () => {
       sistemi.push({ id: 's' + Date.now().toString(36), nome: v.nome.trim(), righe: (S.prev.cliente || []).filter((x) => x.pct == null).map((x) => ({ descrizione: x.nome, importo: clienteRiga(x), descrEstesa: x.descrEstesa || '' })), costi: (S.prev.costi || []).map((c) => ({ descrizione: c.descrizione || lab(CAT_COSTO, c.categoria || 'FORNITORE'), importo: costoImporto(c) })) });
       await patch('tipiLavoro', t.id, { sistemi: sistemi }); toast('Sistema salvato nella tipologia «' + t.nome + '».'); queueRender();
     }
+  });
+};
+A.prevModSistema = () => {
+  if (!S.admin) return;
+  const sel = document.getElementById('prevPickTipo'), pv = sel && sel.value ? sel.value.split('|') : [], t = pv[0] ? G('tipiLavoro', pv[0]) : null, sx = t && (t.sistemi || []).find((z) => z.id === pv[1]);
+  if (!sx) { toast('Scegli prima il sistema da modificare.'); return; }
+  const salva = (arr) => patch('tipiLavoro', t.id, { sistemi: arr });
+  openForm({
+    title: 'Modifica sistema «' + sx.nome + '»', wide: true,
+    info: 'Una riga per voce: Descrizione | importo | descrizione estesa (// = a capo). Le righe che iniziano con > sono costi interni.',
+    fields: [{ k: 'nome', l: 'Nome del sistema', req: true }, { k: 'txt', l: 'Voci e costi', t: 'textarea', rows: 14 }],
+    values: { nome: sx.nome, txt: sistemiToText([sx]).replace(/^#[^\n]*\n?/, '') },
+    onSave: async (v) => {
+      const nuovo = textToSistemi('# ' + v.nome.trim() + '\n' + (v.txt || ''))[0]; if (!nuovo) return;
+      nuovo.id = sx.id;
+      await salva((t.sistemi || []).map((z) => z.id === sx.id ? nuovo : z)); toast('Sistema aggiornato.'); queueRender();
+    },
+    onDelete: async () => { await salva((t.sistemi || []).filter((z) => z.id !== sx.id)); toast('Sistema eliminato.'); queueRender(); }
   });
 };
 A.cliAddTipo = () => {
