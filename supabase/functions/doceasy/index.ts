@@ -31,8 +31,12 @@ function b64ToBytes(s: string): Uint8Array {
   return u;
 }
 
+// DocEasy risponde con "ID", "TipoDocumento", "StatoDocumento"... (produzione) oppure "id", "tipoDocumento"... (test):
+// i nomi dei campi si portano tutti in minuscolo (id, tipodocumento, statodocumento, data, nomefile...).
+const lowerKeys = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k.toLowerCase(), v]));
 const asArray = (j: unknown): Record<string, unknown>[] =>
-  Array.isArray(j) ? j : (j && typeof j === 'object' ? ((Object.values(j as object).find(Array.isArray) as Record<string, unknown>[]) ?? []) : []);
+  (Array.isArray(j) ? j : (j && typeof j === 'object' ? ((Object.values(j as object).find(Array.isArray) as Record<string, unknown>[]) ?? []) : []))
+    .filter((x) => x && typeof x === 'object').map(lowerKeys);
 
 /** Elenca i documenti dal giorno `dal`: prima con il filtro di DocEasy, e se non torna nulla con l'elenco completo (filtrato qui). */
 async function elenca(base: string, seg: string, H: Record<string, string>, dal: string, diag: string[]) {
@@ -64,7 +68,7 @@ async function elenca(base: string, seg: string, H: Record<string, string>, dal:
       const dt = String(d.data ?? '').slice(0, 10);
       if (dt > recente) recente = dt;
       if (!dt || dt >= dal) out.push(d);
-      if (Number.isInteger(d.id) && (d.id as number) > ultimo) ultimo = d.id as number;
+      if (Number.isInteger(Number(d.id)) && Number(d.id) > ultimo) ultimo = Number(d.id);
     }
     if (arr.length < 2000) break;
   }
@@ -109,8 +113,8 @@ async function sync() {
     const arr = await elenca(base, seg, H, dal, diag);
     st.viste += arr.length;
     for (const d of arr) {
-      if (!Number.isInteger(d.id)) continue;
-      if (dir === 'P' && (d.statoDocumento === 32 || /rifiutat/i.test(String(d.statoDocumento ?? '')))) continue; // fatture rifiutate
+      if (!Number.isInteger(Number(d.id))) { st.errori++; if (errDettagli.length < 10) errDettagli.push(`documento senza id: ${JSON.stringify(Object.keys(d)).slice(0, 120)}`); continue; }
+      if (dir === 'P' && (Number(d.statodocumento) === 32 || /rifiutat/i.test(String(d.statodocumento ?? '')))) continue; // fatture rifiutate
       if (!deNoti.has(`${dir}:${d.id}`)) nuovi.push(d);
     }
 
