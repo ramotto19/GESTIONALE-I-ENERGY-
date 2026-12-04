@@ -77,10 +77,15 @@ export function xmlDaBytes(bytes: Uint8Array): string {
   return txt.slice(0, end);
 }
 
+/** Modalità FatturaPA -> valori del menu «Modalità» del gestionale */
+const MOD_APP: Record<string, string> = { MP01: 'CONTANTI', MP02: 'ASSEGNO', MP03: 'ASSEGNO', MP05: 'BONIFICO', MP08: 'CARTA', MP12: 'RIBA', MP15: 'BONIFICO' };
+
+export type Rata = { data: string; importo: number; pagato: boolean; modalita: string; note: string; rata: true };
+
 export type Fattura = {
   dir: 'P' | 'A'; numero: string; data: string; tipoDoc: string; controparte: string; piva: string;
   imponibile: number; iva: number; tot: number; scadenza: string; modalita: string; modalitaCodice: string;
-  descrizione: string; pagata: boolean; importatoIl: string; _testo: string;
+  descrizione: string; pagata: boolean; importatoIl: string; acconti: Rata[]; _testo: string;
 };
 
 export function parseFatture(xml: string, dir: 'P' | 'A', oggi: string): Fattura[] {
@@ -100,11 +105,18 @@ export function parseFatture(xml: string, dir: 'P' | 'A', oggi: string): Fattura
     const linee = dig(b, 'DatiBeniServizi/DettaglioLinee').slice(0, 3).map((l) => tx(l, 'Descrizione')).join(' · ');
     const ordine = dig(b, 'DatiGenerali/DatiOrdineAcquisto/IdDocumento').map((x) => x.text.trim()).join(' ');
     const cp = dir === 'P' ? ced : ces;
+    // pagamento a rate: più «DettaglioPagamento», ognuno con scadenza e importo -> una voce non ancora pagata per rata
+    const rateOk = sg === 1 && pag.length > 1 && pag.every((r) => tx(r, 'DataScadenzaPagamento') && num(tx(r, 'ImportoPagamento')) > 0);
+    const acconti: Rata[] = rateOk
+      ? pag.map((r) => ({ data: tx(r, 'DataScadenzaPagamento'), importo: r2(num(tx(r, 'ImportoPagamento'))), modalita: MOD_APP[tx(r, 'ModalitaPagamento')] || 'ALTRO' }))
+          .sort((a, c) => a.data.localeCompare(c.data))
+          .map((r, i, a) => ({ ...r, pagato: false, note: `Rata ${i + 1}/${a.length}`, rata: true as const }))
+      : [];
     return {
       dir, numero: tx(b, dg + 'Numero'), data: tx(b, dg + 'Data'), tipoDoc: td, controparte: cp.nome, piva: cp.piva,
       imponibile: r2(sg * imp), iva: r2(sg * iva), tot: r2(sg * tot), scadenza: sc,
       modalita: codici.map((c) => MOD_PAG[c] || c).join(', '), modalitaCodice: codici.join(','),
-      descrizione: [causale, linee].filter(Boolean).join(' — ').slice(0, 400), pagata: false, importatoIl: oggi,
+      descrizione: [causale, linee].filter(Boolean).join(' — ').slice(0, 400), pagata: false, importatoIl: oggi, acconti,
       _testo: [causale, linee, ordine].join(' '),
     } as Fattura;
   });
