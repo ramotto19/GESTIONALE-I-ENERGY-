@@ -1869,7 +1869,15 @@ function clientLines(d) {
   const vis = []; let folded = 0, visBase = 0;
   (d.cliente || []).forEach((v) => { if (v.inPrev === false) return; const imp = clienteRiga(v); if (v.incluso) { folded += imp; } else { vis.push({ v: v, imp: imp }); visBase += imp; } });
   const k = visBase > 0 ? (visBase + folded) / visBase : 1;
-  return vis.map((x) => ({ nome: x.v.nome, um: x.v.um, q: x.v.q, descrEstesa: x.v.descrEstesa, importo: r2(x.imp * k) }));
+  /* quando c'è del costo "incluso" spalmato sulle altre righe, i prezzi si arrotondano PER ECCESSO a un prezzo tondo
+     (stesso passo dello "spalma costi", di base 10 €): importo = prezzo unitario tondo × quantità. */
+  const passo = num(d.spalmaArr) || 10;
+  return vis.map((x) => {
+    let importo = r2(x.imp * k);
+    if (folded > 0 && num(x.v.q) > 0) importo = r2(tondoSu(importo / num(x.v.q), passo) * num(x.v.q));
+    else if (folded > 0) importo = tondoSu(importo, passo);
+    return { nome: x.v.nome, um: x.v.um, q: x.v.q, descrEstesa: x.v.descrEstesa, importo: importo };
+  });
 }
 function nuovaVoce(tipo) {
   const d = ld(), cc = cd(), base = { id: uid(), tipo: tipo, descrizione: '', descrEstesa: '', pc: '', margine: d.margine, inPrev: true };
@@ -1893,7 +1901,9 @@ function applyPct(d) {
 const prevTotals = (d) => {
   migraPrev(d); applyPct(d);
   const costi = r2((d.costi || []).reduce((s, v) => s + costoImporto(v), 0));
-  const imp = r2((d.cliente || []).filter((v) => v.inPrev !== false).reduce((s, v) => s + clienteRiga(v), 0));
+  const lines = clientLines(d);
+  /* l'imponibile è la somma delle righe come le vede il cliente (con eventuale costo incluso già spalmato e arrotondato) */
+  const imp = lines.length ? r2(lines.reduce((s, x) => s + x.importo, 0)) : r2((d.cliente || []).filter((v) => v.inPrev !== false).reduce((s, v) => s + clienteRiga(v), 0));
   const sconto = r2(imp * num(d.sconto) / 100), netto = r2(imp - sconto), iva = r2(netto * num(d.iva) / 100);
   const utile = r2(netto - costi), margineEff = netto > 0 ? Math.round(utile / netto * 1000) / 10 : 0;
   const ricMed = costi > 0 ? Math.round((netto / costi - 1) * 1000) / 10 : 0;
