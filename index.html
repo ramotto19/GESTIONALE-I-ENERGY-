@@ -2254,7 +2254,7 @@ A.prevSalvaSistema = () => {
     onSave: async (v) => {
       const t = G('tipiLavoro', v.tipoId); if (!t) return;
       const sistemi = clone(t.sistemi || []);
-      sistemi.push({ id: 's' + Date.now().toString(36), nome: v.nome.trim(), righe: (S.prev.cliente || []).filter((x) => x.pct == null).map((x) => ({ descrizione: x.nome, importo: clienteRiga(x), descrEstesa: x.descrEstesa || '' })), costi: (S.prev.costi || []).map((c) => ({ descrizione: c.descrizione || lab(CAT_COSTO, c.categoria || 'FORNITORE'), importo: costoImporto(c) })) });
+      sistemi.push({ id: 's' + Date.now().toString(36), nome: v.nome.trim(), righe: (S.prev.cliente || []).filter((x) => x.pct == null).map((x) => ({ descrizione: x.nome, importo: clienteRiga(x), descrEstesa: x.descrEstesa || '' })), costi: (S.prev.costi || []).map((c) => ({ descrizione: c.descrizione || lab(CAT_COSTO, c.categoria || 'FORNITORE'), importo: costoImporto(c) })), cond: SIS_COND.reduce((o, k) => { const x = S.prev[k]; if (x != null && x !== '') o[k] = x; return o; }, {}) });
       await patch('tipiLavoro', t.id, { sistemi: sistemi }); toast('Sistema salvato nella tipologia «' + t.nome + '».'); queueRender();
     }
   });
@@ -2266,12 +2266,12 @@ A.prevModSistema = () => {
   const salva = (arr) => patch('tipiLavoro', t.id, { sistemi: arr });
   openForm({
     title: 'Modifica sistema «' + sx.nome + '»', wide: true,
-    info: 'Una riga per voce: Descrizione | importo | descrizione estesa (// = a capo). Le righe che iniziano con > sono costi interni.',
+    info: 'Una riga per voce: Descrizione | importo | descrizione estesa (// = a capo). Le righe che iniziano con > sono costi interni; @esclusioni:, @note:, @tempi:, @intro:, @antic:, @meta:, @saldo:, @validitaGiorni: sono le condizioni.',
     fields: [{ k: 'nome', l: 'Nome del sistema', req: true }, { k: 'txt', l: 'Voci e costi', t: 'textarea', rows: 14 }],
     values: { nome: sx.nome, txt: sistemiToText([sx]).replace(/^#[^\n]*\n?/, '') },
     onSave: async (v) => {
       const nuovo = textToSistemi('# ' + v.nome.trim() + '\n' + (v.txt || ''))[0]; if (!nuovo) return;
-      nuovo.id = sx.id;
+      nuovo.id = sx.id; if (!nuovo.cond && sx.cond && !/^@/m.test(v.txt || '')) nuovo.cond = sx.cond;
       await salva((t.sistemi || []).map((z) => z.id === sx.id ? nuovo : z)); toast('Sistema aggiornato.'); queueRender();
     },
     onDelete: async () => { await salva((t.sistemi || []).filter((z) => z.id !== sx.id)); toast('Sistema eliminato.'); queueRender(); }
@@ -2286,6 +2286,7 @@ A.cliAddTipo = () => {
     /* sistema predefinito: voci al cliente con descrizioni estese + costi interni, tutto modificabile */
     (sx.righe || []).forEach((r) => S.prev.cliente.push({ id: uid(), nome: r.descrizione, um: '', q: 1, pu: (r.importo === '' || r.importo == null) ? '' : num(r.importo), descrEstesa: r.descrEstesa || '', incluso: false, inPrev: true }));
     (sx.costi || []).forEach((c) => S.prev.costi.push({ id: uid(), categoria: 'FORNITORE', descrizione: c.descrizione, importo: (c.importo === '' || c.importo == null) ? 0 : num(c.importo), data: today() }));
+    Object.keys(sx.cond || {}).forEach((k) => { S.prev[k] = sx.cond[k]; });
     queueRender(); toast('Sistema «' + sx.nome + '» aggiunto: ' + (sx.righe || []).length + ' voci' + ((sx.costi || []).length ? ' e ' + sx.costi.length + ' costi' : '') + '. Modifica pure descrizioni e importi.'); return;
   }
   toast('Scegli un sistema salvato.');
@@ -2802,13 +2803,17 @@ const textToPrevDef = (t) => String(t || '').split('\n').map((r) => r.trim()).fi
 /* "Sistemi" predefiniti di una tipologia (es. fotovoltaico 6 kW, rifacimento impianto appartamento…).
    Testo: "# Nome del sistema", poi una riga per voce cliente "Descrizione | importo | descrizione estesa" (// per andare a capo)
    e, se si vuole, una riga per costo interno "> Descrizione | importo". */
-const sistemiToText = (arr) => (arr || []).map((s) => '# ' + s.nome + '\n' + (s.righe || []).map((r) => r.descrizione + ' | ' + (r.importo === '' || r.importo == null ? '' : r.importo) + (r.descrEstesa ? ' | ' + String(r.descrEstesa).replace(/\n/g, ' // ') : '')).join('\n') + ((s.costi || []).length ? '\n' + s.costi.map((c) => '> ' + c.descrizione + ' | ' + (c.importo === '' || c.importo == null ? '' : c.importo)).join('\n') : '')).join('\n\n');
+/* condizioni salvate col sistema: @campo: valore (// = a capo) */
+const SIS_COND = ['intro', 'tempi', 'esclusioni', 'note', 'antic', 'meta', 'saldo', 'validitaGiorni'];
+const sistemiToText = (arr) => (arr || []).map((s) => '# ' + s.nome + '\n' + (s.righe || []).map((r) => r.descrizione + ' | ' + (r.importo === '' || r.importo == null ? '' : r.importo) + (r.descrEstesa ? ' | ' + String(r.descrEstesa).replace(/\n/g, ' // ') : '')).join('\n') + ((s.costi || []).length ? '\n' + s.costi.map((c) => '> ' + c.descrizione + ' | ' + (c.importo === '' || c.importo == null ? '' : c.importo)).join('\n') : '') + SIS_COND.filter((k) => s.cond && s.cond[k] != null && s.cond[k] !== '').map((k) => '\n@' + k + ': ' + String(s.cond[k]).replace(/\n/g, ' // ')).join('')).join('\n\n');
 function textToSistemi(t) {
   const out = []; let cur = null;
   String(t || '').split('\n').map((r) => r.trim()).forEach((r) => {
     if (!r) return;
     if (r[0] === '#') { cur = { id: 's' + out.length, nome: r.replace(/^#+\s*/, '').trim() || 'Sistema ' + (out.length + 1), righe: [], costi: [] }; out.push(cur); return; }
     if (!cur) { cur = { id: 's0', nome: 'Sistema 1', righe: [], costi: [] }; out.push(cur); }
+    const mc = r.match(/^@(\w+)\s*:\s*(.*)$/);
+    if (mc && SIS_COND.indexOf(mc[1]) >= 0) { cur.cond = cur.cond || {}; cur.cond[mc[1]] = ['antic', 'meta', 'saldo', 'validitaGiorni'].indexOf(mc[1]) >= 0 ? num(mc[2]) : mc[2].replace(/\s*\/\/\s*/g, '\n'); return; }
     const isCosto = r[0] === '>', parts = (isCosto ? r.slice(1) : r).split('|').map((x) => x.trim()), imp = parts[1] === undefined || parts[1] === '' ? '' : num(parts[1]);
     if (!parts[0]) return;
     if (isCosto) cur.costi.push({ descrizione: parts[0], importo: imp });
