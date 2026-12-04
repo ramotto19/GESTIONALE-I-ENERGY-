@@ -1898,13 +1898,18 @@ function applyPct(d) {
   const base = rows.filter((v) => v.pct == null).reduce((a, v) => a + clienteRiga(v), 0);
   rows.forEach((v) => { if (v.pct != null && v.puAuto !== false) { v.q = 1; v.pu = r2(base * num(v.pct) / 100); } });
 }
+/* etichetta della percentuale solo se lo sconto è dato in %: se si imposta il prezzo finale, la percentuale non si mostra */
+const scontoPct = (d) => ((!d.scontoModo || d.scontoModo === 'PERC') && num(d.sconto)) ? ' ' + num(d.sconto) + '%' : '';
 const prevTotals = (d) => {
   migraPrev(d); applyPct(d);
   const costi = r2((d.costi || []).reduce((s, v) => s + costoImporto(v), 0));
   const lines = clientLines(d);
   /* l'imponibile è la somma delle righe come le vede il cliente (con eventuale costo incluso già spalmato e arrotondato) */
   const imp = lines.length ? r2(lines.reduce((s, x) => s + x.importo, 0)) : r2((d.cliente || []).filter((v) => v.inPrev !== false).reduce((s, v) => s + clienteRiga(v), 0));
-  const sconto = r2(imp * num(d.sconto) / 100), netto = r2(imp - sconto), iva = r2(netto * num(d.iva) / 100);
+  /* sconto: in percentuale, oppure si indica il prezzo finale (imponibile IVA esclusa o totale IVA inclusa) e lo sconto si ricava da solo */
+  const modo = d.scontoModo, fin = num(d.scontoFinale);
+  const sconto = modo === 'NETTO' ? (fin > 0 ? Math.max(0, r2(imp - fin)) : 0) : modo === 'TOTALE' ? (fin > 0 ? Math.max(0, r2(imp - fin / (1 + num(d.iva) / 100))) : 0) : r2(imp * num(d.sconto) / 100);
+  const netto = r2(imp - sconto), iva = r2(netto * num(d.iva) / 100);
   const utile = r2(netto - costi), margineEff = netto > 0 ? Math.round(utile / netto * 1000) / 10 : 0;
   const ricMed = costi > 0 ? Math.round((netto / costi - 1) * 1000) / 10 : 0;
   return { costi: costi, imp: imp, sconto: sconto, netto: netto, iva: iva, tot: r2(netto + iva), utile: utile, margineEff: margineEff, ricMed: ricMed };
@@ -2065,7 +2070,7 @@ function vPreventivo() {
     '<label class="row" style="gap:6px;align-items:flex-start;margin-bottom:6px;font-size:13px;cursor:pointer"><input type="checkbox" data-in="prevTopChk" data-k="mostraQta"' + (d.mostraQta === true ? ' checked' : '') + ' style="width:auto;margin:3px 0 0"> <span>Mostra le quantità nel PDF cliente (colonna Q.tà)</span></label>' +
     '<label class="row" style="gap:6px;align-items:flex-start;margin-bottom:12px;font-size:13px;cursor:pointer"><input type="checkbox" data-in="prevTopChk" data-k="mostraPrezzoU"' + (d.mostraPrezzoU ? ' checked' : '') + ' style="width:auto;margin:3px 0 0"> <span>Mostra il prezzo unitario nel PDF cliente (colonna Prezzo un.)</span></label>' +
     '<div class="blk" style="justify-content:space-between"><span>Imponibile</span><b id="prevImp">' + eur2(T.imp) + '</b></div>' +
-    '<div class="blk" style="justify-content:space-between;align-items:center"><span>Sconto ' + inp('sconto', d.sconto || 0) + ' %</span><b id="prevSconto">− ' + eur2(T.sconto) + '</b></div>' +
+    '<div class="blk" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px"><span>Sconto <select data-in="prevScMod" style="width:auto"><option value="PERC"' + (!d.scontoModo || d.scontoModo === 'PERC' ? ' selected' : '') + '>in %</option><option value="NETTO"' + (d.scontoModo === 'NETTO' ? ' selected' : '') + '>a imponibile finale (IVA escl.)</option><option value="TOTALE"' + (d.scontoModo === 'TOTALE' ? ' selected' : '') + '>a totale finale (IVA incl.)</option></select> ' + (d.scontoModo === 'NETTO' || d.scontoModo === 'TOTALE' ? inp('scontoFinale', d.scontoFinale || '', 90) + ' €' : inp('sconto', d.sconto || 0) + ' %') + '</span><b id="prevSconto">− ' + eur2(T.sconto) + '</b></div>' +
     '<div class="blk" style="justify-content:space-between"><span>Imponibile netto</span><b id="prevNetto">' + eur2(T.netto) + '</b></div>' +
     '<div class="blk" style="justify-content:space-between;align-items:center"><span>IVA ' + inp('iva', d.iva) + ' %</span><b id="prevIva">' + eur2(T.iva) + '</b></div>' +
     '<div class="blk" style="justify-content:space-between;font-size:18px;border-top:2px solid var(--ln);padding-top:8px"><b>Totale</b><b id="prevTot">' + eur2(T.tot) + '</b></div>' + '</section>';
@@ -2082,7 +2087,7 @@ function vPreventivo() {
 function spalmaTarget(d, T) {
   const p = num(d.spalmaVal != null && d.spalmaVal !== '' ? d.spalmaVal : cd().ricaricoCliente), margine = d.spalmaMod === 'margine';
   const ricavo = margine ? (p < 100 ? T.costi / (1 - p / 100) : 0) : T.costi * (1 + p / 100);
-  const fSc = 1 - num(d.sconto) / 100;
+  const fSc = T.imp > 0 ? 1 - T.sconto / T.imp : 1;
   return { p: p, margine: margine, imp: fSc > 0 ? r2(ricavo / fSc) : 0 };
 }
 /* arrotonda PER ECCESSO a un prezzo tondo: al passo scelto (1, 5, 10, 50, 100 €); se il prezzo è piccolo il passo si riduce
@@ -2252,6 +2257,7 @@ I.prevEdit = (ds, val) => {
 };
 A.prevCuAuto = (d) => { const v = S.prev && S.prev.voci[+d.i]; if (!v || !v.scaglioni) return; v.cuAuto = true; v.cu = pkwFor(v.scaglioni, v.q); queueRender(); };
 I.prevChk = (ds, val, el) => { const v = S.prev && S.prev.voci[+ds.vi]; if (!v) return; v[ds.k] = !!(el && el.checked); queueRender(); };
+I.prevScMod = (ds, val) => { if (S.prev) { S.prev.scontoModo = val; queueRender(); } };
 I.prevTop = (ds, val) => { if (S.prev) { S.prev[ds.k] = val; prevRecalc(); } };
 I.prevCliView = (ds, val, el) => { S.prevCli = !!(el && el.checked); queueRender(); };
 I.prevTopChk = (ds, val, el) => { if (S.prev) { S.prev[ds.k] = !!(el && el.checked); queueRender(); } };
@@ -2389,7 +2395,7 @@ function preventivoHtml(c, o) {
     '<th style="text-align:right;padding:8px 10px;background:#1b1f23;color:#fff;white-space:nowrap">Totale</th>' +
     '</tr></thead><tbody>' + righe + '</tbody></table>' +
     '<div style="margin-top:14px;margin-left:auto;width:280px;font-size:13px"><div style="display:flex;justify-content:space-between;padding:4px 0"><span>Imponibile</span><b>' + eur2(T.imp) + '</b></div>' +
-    (num(d.sconto) ? '<div style="display:flex;justify-content:space-between;padding:4px 0"><span>Sconto ' + num(d.sconto) + '%</span><b>− ' + eur2(T.sconto) + '</b></div><div style="display:flex;justify-content:space-between;padding:4px 0"><span>Imponibile netto</span><b>' + eur2(T.netto) + '</b></div>' : '') +
+    (T.sconto > 0 ? '<div style="display:flex;justify-content:space-between;padding:4px 0"><span>Sconto' + scontoPct(d) + '</span><b>− ' + eur2(T.sconto) + '</b></div><div style="display:flex;justify-content:space-between;padding:4px 0"><span>Imponibile netto</span><b>' + eur2(T.netto) + '</b></div>' : '') +
     '<div style="display:flex;justify-content:space-between;padding:4px 0"><span>IVA ' + num(d.iva) + '%</span><b>' + eur2(T.iva) + '</b></div><div style="display:flex;justify-content:space-between;padding:8px 0;border-top:2px solid #1b1f23;font-size:16px"><b>Totale</b><b>' + eur2(T.tot) + '</b></div></div>' +
     (function () { const pay = [num(d.antic) ? num(d.antic) + '% di anticipo all’ordine' : '', num(d.meta) ? num(d.meta) + '% a metà lavori' : '', num(d.saldo) ? num(d.saldo) + '% a saldo' : ''].filter(Boolean).join(', '); return pay ? '<div style="clear:both;margin-top:16px;font-size:12px;color:#333"><b>Pagamento:</b> ' + esc(pay) + '.</div>' : '<div style="clear:both;margin-top:16px"></div>'; })() +
     (num(d.validitaGiorni) ? '<div style="margin-top:6px;font-size:12px;color:#333"><b>Validità:</b> offerta valida ' + num(d.validitaGiorni) + ' giorni (fino al ' + esc(fmtD(addDays(o.data || today(), num(d.validitaGiorni)))) + ').</div>' : '') +
@@ -2457,7 +2463,7 @@ function confermaHtml(c, o) {
     (showPU ? '<th style="text-align:right;padding:7px 9px;border:1px solid #1b1f23;background:#1b1f23;color:#fff;white-space:nowrap">Prezzo un.</th>' : '') +
     '<th style="text-align:right;padding:7px 9px;border:1px solid #1b1f23;background:#1b1f23;color:#fff">Totale</th>' +
     '</tr></thead><tbody>' + righe +
-    totRow('Totale imponibile', T.imp) + (num(d.sconto) ? totRow('Sconto ' + num(d.sconto) + '%', -T.sconto) + totRow('Imponibile netto', T.netto) : '') + totRow('IVA ' + num(d.iva) + '%', T.iva) + totRow('Totale complessivo', T.tot, true) + '</tbody></table>' +
+    totRow('Totale imponibile', T.imp) + (T.sconto > 0 ? totRow('Sconto' + scontoPct(d), -T.sconto) + totRow('Imponibile netto', T.netto) : '') + totRow('IVA ' + num(d.iva) + '%', T.iva) + totRow('Totale complessivo', T.tot, true) + '</tbody></table>' +
     confArticoliHtml(d, a) + '</div>';
 }
 function confermaDoc(c, o) { return '<!doctype html><html><head><meta charset="utf-8"><style>@page{size:A4 portrait;margin:14mm}body{margin:0}</style></head><body>' + confermaHtml(c, o) + '</body></html>'; }
