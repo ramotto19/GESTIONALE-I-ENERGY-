@@ -31,6 +31,51 @@ function b64ToBytes(s: string): Uint8Array {
   return u;
 }
 
+// DocEasy risponde con "ID", "TipoDocumento", "StatoDocumento"... (produzione) oppure "id", "tipoDocumento"... (test):
+// i nomi dei campi si portano tutti in minuscolo (id, tipodocumento, statodocumento, data, nomefile...).
+const lowerKeys = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k.toLowerCase(), v]));
+const asArray = (j: unknown): Record<string, unknown>[] =>
+  (Array.isArray(j) ? j : (j && typeof j === 'object' ? ((Object.values(j as object).find(Array.isArray) as Record<string, unknown>[]) ?? []) : []))
+    .filter((x) => x && typeof x === 'object').map(lowerKeys);
+
+/** Elenca i documenti dal giorno `dal`: prima con il filtro di DocEasy, e se non torna nulla con l'elenco completo (filtrato qui). */
+async function elenca(base: string, seg: string, H: Record<string, string>, dal: string, diag: string[]) {
+  const out: Record<string, unknown>[] = [];
+  let skip = 0;
+  for (let pag = 0; pag < 50; pag++) {
+    const r = await fetch(`${base}/api/${seg}/elenco-filtro/${skip}`, {
+      method: 'POST', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify({ dataDocumentoDa: `${dal}T00:00:00` }),
+    });
+    const txt = await r.text();
+    if (!r.ok) throw new Error(`DocEasy (${seg}, filtro) ha risposto ${r.status}: ${txt.slice(0, 200)}`);
+    let arr: Record<string, unknown>[] = []; try { arr = asArray(JSON.parse(txt)); } catch { /* risposta non JSON */ }
+    if (pag === 0) diag.push(`${seg} filtro: HTTP ${r.status}, ${arr.length} doc, risposta="${txt.slice(0, 100)}"`);
+    out.push(...arr);
+    if (arr.length < 2000) break;
+    skip += arr.length;
+  }
+  if (out.length) return out;
+
+  let ultimo = 0, totale = 0, recente = '';
+  for (let pag = 0; pag < 100; pag++) {
+    const r = await fetch(`${base}/api/${seg}/elenco/${ultimo}`, { headers: H });
+    const txt = await r.text();
+    if (!r.ok) throw new Error(`DocEasy (${seg}, elenco) ha risposto ${r.status}: ${txt.slice(0, 200)}`);
+    let arr: Record<string, unknown>[] = []; try { arr = asArray(JSON.parse(txt)); } catch { /* risposta non JSON */ }
+    if (pag === 0) diag.push(`${seg} elenco completo: HTTP ${r.status}, ${arr.length} doc, risposta="${txt.slice(0, 100)}"`);
+    totale += arr.length;
+    for (const d of arr) {
+      const dt = String(d.data ?? '').slice(0, 10);
+      if (dt > recente) recente = dt;
+      if (!dt || dt >= dal) out.push(d);
+      if (Number.isInteger(Number(d.id)) && Number(d.id) > ultimo) ultimo = Number(d.id);
+    }
+    if (arr.length < 2000) break;
+  }
+  diag.push(`${seg} elenco completo: ${totale} doc in totale, data più recente ${recente || 'n/d'}, dal ${dal}: ${out.length}`);
+  return out;
+}
+
 // deno-lint-ignore no-explicit-any
 async function readAll(sb: any, col: string) {
   const rows: { path: string; data: Record<string, unknown> }[] = [];
@@ -56,30 +101,53 @@ async function sync() {
   const t0 = Date.now(), oggi = romeDay();
   const fatt = await readAll(sb, 'fatture');
   const idEsistenti = new Set(fatt.map((r) => r.path.slice('fatture/'.length)));
-  const deNoti = new Set(fatt.map((r) => r.data?.deId).filter(Boolean) as string[]);
+  // si saltano solo le fatture già lette con il controllo delle rate (rateOk); le altre si rileggono una volta sola
+  const deNoti = new Set(fatt.filter((r) => r.data?.rateOk === true).map((r) => r.data?.deId).filter(Boolean) as string[]);
+  const pathDaId = new Map(fatt.map((r) => [r.path.slice('fatture/'.length), r.path]));
+  // Fatture inserite a mano o con altre procedure hanno un id diverso da quello calcolato dall'XML: si riconoscono anche
+  // per tipo + data + totale + numero (confronto elastico: "FV/2026/12" e "12" sono la stessa fattura).
+  const norm = (x: unknown) => String(x ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const chiave = (dir: unknown, data: unknown, tot: unknown) => `${dir}|${String(data ?? '').slice(0, 10)}|${(Math.round(Number(tot) * 100) / 100).toFixed(2)}`;
+  const perChiave = new Map<string, { path: string; num: string; data: Record<string, unknown> }[]>();
+  const indicizza = (path: string, data: Record<string, unknown>) => {
+    const k = chiave(data.dir, data.data, data.tot);
+    perChiave.set(k, [...(perChiave.get(k) ?? []), { path, num: norm(data.numero), data }]);
+  };
+  fatt.forEach((r) => indicizza(r.path, r.data));
   const commesse = (await readAll(sb, 'commesse')).map((r) => ({ id: r.path.slice('commesse/'.length), codice: r.data?.codice as string | undefined }));
 
-  const st = { nuove: 0, doppioni: 0, errori: 0, restanti: 0, collegate: 0, viste: 0 };
-  const errDettagli: string[] = [];
+  const st = { nuove: 0, doppioni: 0, errori: 0, restanti: 0, collegate: 0, viste: 0, rate: 0 };
+  const errDettagli: string[] = [], diag: string[] = [];
+
+  /** Completa una fattura già presente SENZA toccare i dati scritti a mano: rilegge la riga al momento, aggiunge solo
+   *  ciò che manca (id DocEasy, modalità) e le rate solo se non ci sono già acconti o rate registrati. */
+  const completa = async (path: string, r: { modalita: string; modalitaCodice: string; acconti: unknown[] }, deId: string) => {
+    const cur = await sb.from('docs').select('data').eq('path', path).maybeSingle();
+    if (cur.error) throw new Error(cur.error.message);
+    if (!cur.data) return;
+    const d = cur.data.data as Record<string, unknown>, nd: Record<string, unknown> = {};
+    if (!d.deId) nd.deId = deId;
+    if (!d.modalita && r.modalita) { nd.modalita = r.modalita; nd.modalitaCodice = r.modalitaCodice; }
+    if (!d.rateOk) {
+      nd.rateOk = true;
+      if (r.acconti.length && !((d.acconti as unknown[] | undefined) ?? []).length) { nd.acconti = r.acconti; st.rate++; }
+    }
+    if (!Object.keys(nd).length) return;
+    const u = await sb.from('docs').update({ data: { ...d, ...nd } }).eq('path', path);
+    if (u.error) throw new Error(u.error.message);
+    const k = perChiave.get(chiave(d.dir, d.data, d.tot))?.find((c) => c.path === path);
+    if (k) Object.assign(k.data, nd);
+  };
 
   for (const dir of ['P', 'A'] as const) {
     const seg = dir === 'A' ? 'documentoattivo' : 'documentopassivo';
     const nuovi: Record<string, unknown>[] = [];
-    let skip = 0;
-    for (let pag = 0; pag < 50; pag++) {
-      const r = await fetch(`${base}/api/${seg}/elenco-filtro/${skip}`, {
-        method: 'POST', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify({ dataDocumentoDa: `${dal}T00:00:00` }),
-      });
-      if (!r.ok) throw new Error(`DocEasy (${seg}) ha risposto ${r.status}: ${(await r.text()).slice(0, 200)}`);
-      const arr = await r.json() as Record<string, unknown>[];
-      st.viste += arr.length;
-      for (const d of arr) {
-        if (!Number.isInteger(d.id)) continue;
-        if (dir === 'P' && (d.statoDocumento === 32 || /rifiutat/i.test(String(d.statoDocumento ?? '')))) continue; // fatture rifiutate
-        if (!deNoti.has(`${dir}:${d.id}`)) nuovi.push(d);
-      }
-      if (arr.length < 2000) break;
-      skip += arr.length;
+    const arr = await elenca(base, seg, H, dal, diag);
+    st.viste += arr.length;
+    for (const d of arr) {
+      if (!Number.isInteger(Number(d.id))) { st.errori++; if (errDettagli.length < 10) errDettagli.push(`documento senza id: ${JSON.stringify(Object.keys(d)).slice(0, 120)}`); continue; }
+      if (dir === 'P' && (Number(d.statodocumento) === 32 || /rifiutat/i.test(String(d.statodocumento ?? '')))) continue; // fatture rifiutate
+      if (!deNoti.has(`${dir}:${d.id}`)) nuovi.push(d);
     }
 
     let i = 0;
@@ -87,34 +155,49 @@ async function sync() {
       while (i < nuovi.length) {
         if (Date.now() - t0 > BUDGET_MS) { st.restanti += nuovi.length - i; return; }
         const d = nuovi[i++], deId = `${dir}:${d.id}`;
+        let raw = new Uint8Array(0);
         try {
           const f = await fetch(`${base}/api/${seg}/${d.id}/file`, { headers: H });
           if (!f.ok) throw new Error(`file ${f.status}`);
           // lo Swagger dichiara un JSON base64, ma può arrivare anche il file grezzo: gestiamo entrambi
-          let raw = new Uint8Array(await f.arrayBuffer());
+          raw = new Uint8Array(await f.arrayBuffer());
           if (raw[0] === 0x22) raw = b64ToBytes(JSON.parse(new TextDecoder().decode(raw)));
           else if (raw[0] !== 0x3c && raw[0] !== 0x30) { try { raw = b64ToBytes(new TextDecoder().decode(raw)); } catch { /* resta com'è */ } }
           for (const r of parseFatture(xmlDaBytes(raw), dir, oggi)) {
             const id = fattId(r);
-            if (idEsistenti.has(id)) { st.doppioni++; continue; } // già presente (anche se importata a mano)
-            idEsistenti.add(id);
+            if (idEsistenti.has(id)) { st.doppioni++; const pth = pathDaId.get(id); if (pth) await completa(pth, r, deId); continue; } // già presente (stesso id)
+            const a = norm(r.numero);
+            const gia = (perChiave.get(chiave(r.dir, r.data, r.tot)) ?? []).find((c) => c.num === a || (a.length >= 2 && c.num.length >= 2 && (a.endsWith(c.num) || c.num.endsWith(a))));
+            if (gia) { // già presente con un altro id (inserita a mano o in altro modo): non si duplica, si completano solo i dati mancanti
+              st.doppioni++;
+              await completa(gia.path, r, deId);
+              continue;
+            }
+            idEsistenti.add(id); pathDaId.set(id, `fatture/${id}`);
             const cid = commessaDaTesto(r._testo, commesse);
             // deno-lint-ignore no-explicit-any
-            const doc: any = { ...r, file: null, deId, sincronizzataIl: new Date().toISOString() };
+            const doc: any = { ...r, file: null, deId, rateOk: true, sincronizzataIl: new Date().toISOString() };
             delete doc._testo;
+            if (!doc.acconti.length) delete doc.acconti; else st.rate++;
             if (cid) { doc.commessaId = cid; st.collegate++; }
             const w = await sb.from('docs').upsert({ path: `fatture/${id}`, data: doc }, { onConflict: 'path', ignoreDuplicates: true });
             if (w.error) throw new Error(w.error.message);
+            indicizza(`fatture/${id}`, doc);
             st.nuove++;
           }
         } catch (e) {
-          st.errori++; if (errDettagli.length < 10) errDettagli.push(`${deId}: ${(e as Error).message}`);
+          st.errori++;
+          if (errDettagli.length < 10) {
+            const ini = Array.from(raw.slice(0, 24)).map((x) => (x >= 32 && x < 127 ? String.fromCharCode(x) : '.')).join('');
+            errDettagli.push(`${deId}: ${(e as Error).message} [${raw.length} byte, inizia con "${ini}", file ${d.nomefile ?? '?'}]`);
+          }
         }
       }
     }));
   }
 
-  await sb.from('docs').upsert({ path: 'sistema/doceasySync', data: { ultimaEsecuzione: new Date().toISOString(), ...st, errDettagli } });
+  await sb.from('docs').upsert({ path: 'sistema/doceasySync', data: { ultimaEsecuzione: new Date().toISOString(), ...st, errDettagli, diag } });
+  if (!st.viste) throw new Error(`DocEasy non ha restituito fatture dal ${dal} (host ${new URL(base).host}). ${diag.join(' | ')}`);
   return { ...st, errDettagli };
 }
 

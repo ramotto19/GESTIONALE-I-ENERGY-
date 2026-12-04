@@ -50,21 +50,42 @@ export const MOD_PAG: Record<string, string> = {
   MP21: 'SEPA DD B2B', MP22: 'Trattenuta su somme già riscosse', MP23: 'PagoPA',
 };
 
-/** Estrae l'XML anche da un .p7m (firma CAdES con l'XML in chiaro dentro). */
+/** Estrae l'XML anche da un .p7m (firma CAdES con l'XML in chiaro dentro).
+ *  Nei .p7m grandi l'XML è spezzato in blocchi da ~1000 byte, ognuno preceduto da una piccola intestazione binaria
+ *  (04 82 xx xx, 04 81 xx oppure 04 xx): il byte 0x04 non può comparire in un XML valido, quindi si tolgono
+ *  queste intestazioni prima di leggere il testo. */
 export function xmlDaBytes(bytes: Uint8Array): string {
-  const txt = new TextDecoder('utf-8').decode(bytes), re = /<\/(?:[A-Za-z0-9_]+:)?FatturaElettronica>/g;
+  const txt0 = new TextDecoder('latin1').decode(bytes);
+  let s0 = txt0.indexOf('<?xml'); const s1 = txt0.search(/<(?:[A-Za-z0-9_]+:)?FatturaElettronica[\s>]/);
+  if (s0 < 0 || (s1 >= 0 && s0 > s1)) s0 = s1;
+  const grezzo = bytes.subarray(Math.max(s0, 0));
+  const pulito: number[] = [];
+  for (let i = 0; i < grezzo.length; i++) {
+    const b = grezzo[i];
+    if (b === 0x04 && i + 1 < grezzo.length) {
+      const l = grezzo[i + 1];
+      if (l === 0x82) { i += 3; continue; }
+      if (l === 0x81) { i += 2; continue; }
+      if (l < 0x80) { i += 1; continue; }
+    }
+    pulito.push(b);
+  }
+  const txt = new TextDecoder('utf-8').decode(Uint8Array.from(pulito)), re = /<\/(?:[A-Za-z0-9_]+:)?FatturaElettronica>/g;
   let end = -1, m: RegExpExecArray | null;
   while ((m = re.exec(txt))) end = m.index + m[0].length;
-  if (end < 0) throw new Error('Non è una fattura elettronica');
-  let st = txt.indexOf('<?xml'); const st2 = txt.search(/<(?:[A-Za-z0-9_]+:)?FatturaElettronica[\s>]/);
-  if (st < 0 || st > st2) st = st2;
-  return txt.slice(st, end);
+  if (end < 0 || s0 < 0) throw new Error('Non è una fattura elettronica');
+  return txt.slice(0, end);
 }
+
+/** Modalità FatturaPA -> valori del menu «Modalità» del gestionale */
+const MOD_APP: Record<string, string> = { MP01: 'CONTANTI', MP02: 'ASSEGNO', MP03: 'ASSEGNO', MP05: 'BONIFICO', MP08: 'CARTA', MP12: 'RIBA', MP15: 'BONIFICO' };
+
+export type Rata = { data: string; importo: number; pagato: boolean; modalita: string; note: string; rata: true };
 
 export type Fattura = {
   dir: 'P' | 'A'; numero: string; data: string; tipoDoc: string; controparte: string; piva: string;
   imponibile: number; iva: number; tot: number; scadenza: string; modalita: string; modalitaCodice: string;
-  descrizione: string; pagata: boolean; importatoIl: string; _testo: string;
+  descrizione: string; pagata: boolean; importatoIl: string; acconti: Rata[]; _testo: string;
 };
 
 export function parseFatture(xml: string, dir: 'P' | 'A', oggi: string): Fattura[] {
@@ -84,11 +105,18 @@ export function parseFatture(xml: string, dir: 'P' | 'A', oggi: string): Fattura
     const linee = dig(b, 'DatiBeniServizi/DettaglioLinee').slice(0, 3).map((l) => tx(l, 'Descrizione')).join(' · ');
     const ordine = dig(b, 'DatiGenerali/DatiOrdineAcquisto/IdDocumento').map((x) => x.text.trim()).join(' ');
     const cp = dir === 'P' ? ced : ces;
+    // pagamento a rate: più «DettaglioPagamento», ognuno con scadenza e importo -> una voce non ancora pagata per rata
+    const rateOk = sg === 1 && pag.length > 1 && pag.every((r) => tx(r, 'DataScadenzaPagamento') && num(tx(r, 'ImportoPagamento')) > 0);
+    const acconti: Rata[] = rateOk
+      ? pag.map((r) => ({ data: tx(r, 'DataScadenzaPagamento'), importo: r2(num(tx(r, 'ImportoPagamento'))), modalita: MOD_APP[tx(r, 'ModalitaPagamento')] || 'ALTRO' }))
+          .sort((a, c) => a.data.localeCompare(c.data))
+          .map((r, i, a) => ({ ...r, pagato: false, note: `Rata ${i + 1}/${a.length}`, rata: true as const }))
+      : [];
     return {
       dir, numero: tx(b, dg + 'Numero'), data: tx(b, dg + 'Data'), tipoDoc: td, controparte: cp.nome, piva: cp.piva,
       imponibile: r2(sg * imp), iva: r2(sg * iva), tot: r2(sg * tot), scadenza: sc,
       modalita: codici.map((c) => MOD_PAG[c] || c).join(', '), modalitaCodice: codici.join(','),
-      descrizione: [causale, linee].filter(Boolean).join(' — ').slice(0, 400), pagata: false, importatoIl: oggi,
+      descrizione: [causale, linee].filter(Boolean).join(' — ').slice(0, 400), pagata: false, importatoIl: oggi, acconti,
       _testo: [causale, linee, ordine].join(' '),
     } as Fattura;
   });
