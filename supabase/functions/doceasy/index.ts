@@ -102,6 +102,16 @@ async function sync() {
   const fatt = await readAll(sb, 'fatture');
   const idEsistenti = new Set(fatt.map((r) => r.path.slice('fatture/'.length)));
   const deNoti = new Set(fatt.map((r) => r.data?.deId).filter(Boolean) as string[]);
+  // Fatture inserite a mano o con altre procedure hanno un id diverso da quello calcolato dall'XML: si riconoscono anche
+  // per tipo + data + totale + numero (confronto elastico: "FV/2026/12" e "12" sono la stessa fattura).
+  const norm = (x: unknown) => String(x ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const chiave = (dir: unknown, data: unknown, tot: unknown) => `${dir}|${String(data ?? '').slice(0, 10)}|${(Math.round(Number(tot) * 100) / 100).toFixed(2)}`;
+  const perChiave = new Map<string, { path: string; num: string; data: Record<string, unknown> }[]>();
+  const indicizza = (path: string, data: Record<string, unknown>) => {
+    const k = chiave(data.dir, data.data, data.tot);
+    perChiave.set(k, [...(perChiave.get(k) ?? []), { path, num: norm(data.numero), data }]);
+  };
+  fatt.forEach((r) => indicizza(r.path, r.data));
   const commesse = (await readAll(sb, 'commesse')).map((r) => ({ id: r.path.slice('commesse/'.length), codice: r.data?.codice as string | undefined }));
 
   const st = { nuove: 0, doppioni: 0, errori: 0, restanti: 0, collegate: 0, viste: 0 };
@@ -132,7 +142,21 @@ async function sync() {
           else if (raw[0] !== 0x3c && raw[0] !== 0x30) { try { raw = b64ToBytes(new TextDecoder().decode(raw)); } catch { /* resta com'è */ } }
           for (const r of parseFatture(xmlDaBytes(raw), dir, oggi)) {
             const id = fattId(r);
-            if (idEsistenti.has(id)) { st.doppioni++; continue; } // già presente (anche se importata a mano)
+            if (idEsistenti.has(id)) { st.doppioni++; continue; } // già presente (stesso id)
+            const a = norm(r.numero);
+            const gia = (perChiave.get(chiave(r.dir, r.data, r.tot)) ?? []).find((c) => c.num === a || (a.length >= 2 && c.num.length >= 2 && (a.endsWith(c.num) || c.num.endsWith(a))));
+            if (gia) { // già presente con un altro id (inserita a mano o in altro modo): non si duplica, si completano solo i dati mancanti
+              st.doppioni++;
+              const nuoviDati: Record<string, unknown> = {};
+              if (!gia.data.deId) nuoviDati.deId = deId;
+              if (!gia.data.modalita && r.modalita) { nuoviDati.modalita = r.modalita; nuoviDati.modalitaCodice = r.modalitaCodice; }
+              if (Object.keys(nuoviDati).length) {
+                gia.data = { ...gia.data, ...nuoviDati };
+                const u = await sb.from('docs').update({ data: gia.data }).eq('path', gia.path);
+                if (u.error) throw new Error(u.error.message);
+              }
+              continue;
+            }
             idEsistenti.add(id);
             const cid = commessaDaTesto(r._testo, commesse);
             // deno-lint-ignore no-explicit-any
@@ -141,6 +165,7 @@ async function sync() {
             if (cid) { doc.commessaId = cid; st.collegate++; }
             const w = await sb.from('docs').upsert({ path: `fatture/${id}`, data: doc }, { onConflict: 'path', ignoreDuplicates: true });
             if (w.error) throw new Error(w.error.message);
+            indicizza(`fatture/${id}`, doc);
             st.nuove++;
           }
         } catch (e) {
