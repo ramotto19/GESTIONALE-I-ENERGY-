@@ -1466,12 +1466,13 @@ function vPlanningAdmin() {
     g += '<div class="s">' + esc(s.nome) + '<span class="small muted">' + (capo ? esc(capo.cognome) + ' · ' : '') + (s.membri || []).length + ' pers.</span></div>' + weeks.map((w) => {
       const a = G('assegnazioni', s.id + '_' + w), c = a && G('commesse', a.commessaId);
       if (c) { const t = tinta(c.id); return '<div><button class="cellb f" style="background:var(--' + t + '-bg);color:var(--' + t + '-tx);border-color:transparent" data-a="cell" data-s="' + esc(s.id) + '" data-w="' + w + '"><span class="mono">' + esc(c.codice) + '</span><br><span class="small">' + esc(clienteNome(c.clienteId)) + '</span></button></div>'; }
-      return '<div><button class="cellb" data-a="cell" data-s="' + esc(s.id) + '" data-w="' + w + '">Libera</button></div>';
+      const gc = ggChips(s.id, w);
+      return '<div><button class="cellb' + (gc ? ' f' : '') + '" data-a="cell" data-s="' + esc(s.id) + '" data-w="' + w + '">' + (gc || 'Libera') + '</button></div>';
     }).join('');
   });
   g += '</div>';
   const carico = '<div class="stack">' + sq.map((s) => { const n = weeks.filter((w) => G('assegnazioni', s.id + '_' + w)).length; return '<div class="row sp"><span style="width:110px"><b>' + esc(s.nome) + '</b></span><span style="flex:1;min-width:120px">' + bar(100 * n / 8) + '</span><span class="small muted">' + n + ' / 8 settimane</span></div>'; }).join('') + '</div>';
-  const wkOggi = monday(today()), giorni = Array.from({ length: 7 }, (_, i) => addDays(wkOggi, i));
+  const wkOggi = S.week, giorni = Array.from({ length: 7 }, (_, i) => addDays(wkOggi, i));
   let gg = '<div class="pl d7"><div class="h">Squadra</div>' + giorni.map((d, i) => '<div class="h' + (d === today() ? ' now' : '') + '">' + NOMI_GG_C[i] + '<span class="muted small">' + fmtShort(d) + '</span></div>').join('');
   sq.forEach((s) => {
     const capo = G('dipendenti', s.capoId);
@@ -1487,8 +1488,15 @@ function vPlanningAdmin() {
   });
   gg += '</div>';
   return pageHead('Planning settimanale', 'Tocca una cella per assegnare o cambiare la commessa di una squadra.', nav) + '<div class="card scroll" style="padding:0;margin-bottom:16px">' + g + '</div>' + card('Carico squadre (8 settimane)', carico) +
-    '<h2 style="margin:24px 0 4px">Questa settimana, giorno per giorno</h2><p class="hint" style="margin-bottom:10px">Di norma vale l’assegnazione settimanale qui sopra, per tutta la giornata: tocca un giorno per aggiungere fasce orarie con commesse diverse.</p>' +
+    '<h2 style="margin:24px 0 4px">' + (wkOggi === wk ? 'Questa settimana' : 'Sett. ' + isoWeek(wkOggi) + ' (dal ' + fmtShort(wkOggi) + ')') + ', giorno per giorno</h2><p class="hint" style="margin-bottom:10px">Di norma vale l’assegnazione settimanale qui sopra, per tutta la giornata. Per un lavoro di uno o due giorni tocca un giorno (o usa «Solo alcuni giorni» nella cella della settimana) e assegna la commessa solo a quei giorni.</p>' +
     '<div class="card scroll" style="padding:0">' + gg + '</div>';
+}
+/* lavori di uno o pochi giorni: fasce giornaliere (assegnazioniG) dentro una settimana */
+const ggSett = (sqId, w) => Array.from({ length: 7 }, (_, i) => addDays(w, i)).filter((d) => fasceOf(sqId, d).length);
+function ggChips(sqId, w) {
+  const dd = ggSett(sqId, w), per = {};
+  dd.forEach((d) => fasceOf(sqId, d).forEach((fs) => { const c = G('commesse', fs.commessaId); if (c) per[c.id] = (per[c.id] || { c, n: 0 }), per[c.id].n++; }));
+  return Object.values(per).map((x) => { const t = tinta(x.c.id); return '<span class="chip" style="background:var(--' + t + '-bg);color:var(--' + t + '-tx)">' + esc(x.c.codice) + ' · ' + x.n + ' gg</span>'; }).join('');
 }
 const NOMI_GG_C = ['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom'];
 /* planning del dipendente: stessa vista dell'amministratore (griglia settimanale + giornaliera),
@@ -1501,7 +1509,7 @@ function vPlanningMio() {
   if (!pl || !pl.squadre || !pl.squadre.length) return pageHead('Planning', 'La tua pianificazione settimanale e giornaliera.') + '<div class="card"><div class="empty">Non fai ancora parte di nessuna squadra: chiedi all’amministrazione di aggiungerti da Personale › Squadre.</div></div>';
   const wk = monday(today()), rigaChi = (s) => '<div class="s">' + esc(s.nome) + '<span class="small muted">' + esc([s.capo, s.membri.join(', ')].filter(Boolean).join(' · ')) + '</span></div>';
   const g = '<div class="pl"><div class="h">Squadra</div>' + pl.squadre[0].settimane.map((w) => '<div class="h' + (w.w === wk ? ' now' : '') + '">Sett. ' + isoWeek(w.w) + '<span class="muted small">' + fmtShort(w.w) + ' – ' + fmtShort(addDays(w.w, 6)) + '</span></div>').join('') +
-    pl.squadre.map((s) => rigaChi(s) + s.settimane.map((w) => w.codice ? '<div><div class="cellb f" style="background:var(--' + w.tinta + '-bg);color:var(--' + w.tinta + '-tx);border-color:transparent"><span class="mono">' + esc(w.codice) + '</span><br><span class="small">' + esc(w.cliente) + '</span></div></div>' : '<div><div class="cellb">Libera</div></div>').join('')).join('') + '</div>';
+    pl.squadre.map((s) => rigaChi(s) + s.settimane.map((w) => w.codice ? '<div><div class="cellb f" style="background:var(--' + w.tinta + '-bg);color:var(--' + w.tinta + '-tx);border-color:transparent"><span class="mono">' + esc(w.codice) + '</span><br><span class="small">' + esc(w.cliente) + '</span></div></div>' : '<div><div class="cellb' + (w.gg ? ' f' : '') + '">' + (w.gg || 'Libera') + '</div></div>').join('')).join('') + '</div>';
   const giorni = pl.squadre[0].giorni.map((x) => x.d);
   const gg = '<div class="pl d7"><div class="h">Squadra</div>' + giorni.map((d, i) => '<div class="h' + (d === today() ? ' now' : '') + '">' + NOMI_GG_C[i] + '<span class="muted small">' + fmtShort(d) + '</span></div>').join('') +
     pl.squadre.map((s) => rigaChi(s) + s.giorni.map((gd) => {
@@ -1516,7 +1524,7 @@ A.wkToday = () => { S.week = monday(today()); queueRender(); };
 A.cell = (d) => {
   const sq = G('squadre', d.s), a = G('assegnazioni', d.s + '_' + d.w);
   const cs = D('commesse').filter((c) => ATTIVE.includes(c.stato) || (a && a.commessaId === c.id)).sort(byStr((x) => x.codice));
-  openModal('<div id="pl" data-s="' + esc(d.s) + '" data-w="' + d.w + '"><h2>' + esc(sq.nome) + ' · sett. ' + isoWeek(d.w) + '</h2><p class="hint" style="margin:6px 0 12px">Dal ' + esc(fmtD(d.w)) + ' al ' + esc(fmtD(addDays(d.w, 6))) + '</p><div class="fgrid"><div class="fld"><label for="pc">Commessa</label><select id="pc" data-c="planSel" data-s="' + esc(d.s) + '" data-w="' + d.w + '"><option value=""></option>' + cs.map((c) => '<option value="' + esc(c.id) + '"' + (a && a.commessaId === c.id ? ' selected' : '') + '>' + esc(commessaLabel(c) + ' · ' + c.titolo) + '</option>').join('') + '</select></div><div class="fld half"><label for="pn">Per quante settimane</label><input id="pn" type="text" inputmode="numeric" value="1"></div><div class="fld half"><label for="pnote">Note</label><input id="pnote" type="text" value="' + esc(a ? a.note : '') + '"></div></div><div id="chk" style="margin-top:12px"></div><div class="row sp" style="margin-top:14px"><span>' + (a ? '<button class="btn d" data-a="planDel" data-s="' + esc(d.s) + '" data-w="' + d.w + '">Rimuovi assegnazione</button>' : '') + '</span><span class="row"><button class="btn" data-a="formCancel">Annulla</button><button class="btn p" id="psave" data-a="planSave" data-s="' + esc(d.s) + '" data-w="' + d.w + '" disabled>Assegna</button></span></div></div>');
+  openModal('<div id="pl" data-s="' + esc(d.s) + '" data-w="' + d.w + '"><h2>' + esc(sq.nome) + ' · sett. ' + isoWeek(d.w) + '</h2><p class="hint" style="margin:6px 0 12px">Dal ' + esc(fmtD(d.w)) + ' al ' + esc(fmtD(addDays(d.w, 6))) + '</p><div class="fgrid"><div class="fld"><label for="pc">Commessa</label><select id="pc" data-c="planSel" data-s="' + esc(d.s) + '" data-w="' + d.w + '"><option value=""></option>' + cs.map((c) => '<option value="' + esc(c.id) + '"' + (a && a.commessaId === c.id ? ' selected' : '') + '>' + esc(commessaLabel(c) + ' · ' + c.titolo) + '</option>').join('') + '</select></div><div class="fld half"><label for="pn">Per quante settimane</label><input id="pn" type="text" inputmode="numeric" value="1"></div><div class="fld half"><label for="pnote">Note</label><input id="pnote" type="text" value="' + esc(a ? a.note : '') + '"></div></div><div id="chk" style="margin-top:12px"></div><div class="row sp" style="margin-top:14px"><span>' + (a ? '<button class="btn d" data-a="planDel" data-s="' + esc(d.s) + '" data-w="' + d.w + '">Rimuovi assegnazione</button>' : '') + '</span><span class="row"><button class="btn" data-a="cellGG" data-s="' + esc(d.s) + '" data-w="' + d.w + '">Solo alcuni giorni…</button><button class="btn" data-a="formCancel">Annulla</button><button class="btn p" id="psave" data-a="planSave" data-s="' + esc(d.s) + '" data-w="' + d.w + '" disabled>Assegna</button></span></div></div>');
   if (a) C.planSel({ s: d.s, w: d.w }, a.commessaId);
 };
 C.planSel = (d, v) => {
@@ -1564,6 +1572,40 @@ A.planSave = async (d) => {
     if (saltate.length) toast('Assegnate ' + daSalvare.length + ' settimane su ' + n + '. Saltate per DURC o abilitazioni mancanti/scadute: ' + saltate.slice(0, 3).map(fmtShort).join(', ') + (saltate.length > 3 ? '…' : '') + '.', 'err');
     else toast('Assegnazione salvata.');
   } catch (e) { if (btn) { btn.disabled = false; btn.textContent = btnLabel; } /* già segnalato */ }
+};
+A.cellGG = (d) => {
+  const sq = G('squadre', d.s), cs = D('commesse').filter((c) => ATTIVE.includes(c.stato)).sort(byStr((x) => x.codice));
+  openModal('<div id="gg"><h2>' + esc(sq.nome) + ' · solo alcuni giorni</h2><p class="hint" style="margin:6px 0 12px">Per lavori di uno o due giorni: la commessa viene assegnata solo ai giorni scelti, il resto della settimana resta com’è.</p><div class="fgrid"><div class="fld"><label for="gc">Commessa</label><select id="gc" data-c="ggSel" data-s="' + esc(d.s) + '"><option value=""></option>' + cs.map((c) => '<option value="' + esc(c.id) + '">' + esc(commessaLabel(c) + ' · ' + c.titolo) + '</option>').join('') + '</select></div><div class="fld half"><label for="gd1">Dal giorno</label><input id="gd1" type="date" value="' + d.w + '"></div><div class="fld half"><label for="gd2">Al giorno (anche lo stesso)</label><input id="gd2" type="date" value="' + d.w + '"></div><div class="fld"><label class="row"><input type="checkbox" id="gwe"> Includi sabato e domenica</label></div><div class="fld"><label for="gnote">Note</label><input id="gnote" type="text"></div></div><div id="gchk" style="margin-top:12px"></div><div class="row sp" style="margin-top:14px"><span></span><span class="row"><button class="btn" data-a="formCancel">Annulla</button><button class="btn p" id="gsave" data-a="ggSave" data-s="' + esc(d.s) + '" disabled>Assegna</button></span></div></div>');
+};
+C.ggSel = (d, v) => {
+  const box = $('#gchk'), btn = $('#gsave'); if (!box || !btn) return;
+  if (!v) { box.innerHTML = ''; btn.disabled = true; return; }
+  const r = verifica(G('commesse', v), G('squadre', d.s), monday($('#gd1').value || today()));
+  let h = '';
+  if (r.bl.length) h += '<div class="alert red"><b>Assegnazione bloccata</b><ul>' + r.bl.map((x) => '<li>' + esc(x) + '</li>').join('') + '</ul>' + (S.admin ? '<label class="row" style="margin-top:8px"><input type="checkbox" id="gov"> Assegna comunque (solo amministratore)</label>' : '') + '</div>';
+  if (r.av.length) h += '<div class="alert amber" style="margin-top:8px"><b>Attenzione</b><ul>' + r.av.map((x) => '<li>' + esc(x) + '</li>').join('') + '</ul></div>';
+  if (!r.bl.length && !r.av.length) h = '<div class="alert green">Tutti i controlli sono superati.</div>';
+  box.innerHTML = h; btn.disabled = false;
+};
+A.ggSave = async (d) => {
+  const cid = $('#gc').value, d1 = $('#gd1').value, d2 = $('#gd2').value || d1; if (!cid || !d1) return;
+  if (d2 < d1) { toast('La data finale è prima di quella iniziale.', 'err'); return; }
+  const c = G('commesse', cid), sq = G('squadre', d.s), ov = $('#gov'), we = $('#gwe').checked, note = $('#gnote').value.trim();
+  const giorni = []; for (let g = d1, k = 0; g <= d2 && k < 62; g = addDays(g, 1), k++) { const dow = (new Date(g + 'T12:00:00').getDay() + 6) % 7; if (we || dow < 5) giorni.push(g); }
+  if (!giorni.length) { toast('Nessun giorno lavorativo nell’intervallo scelto.', 'err'); return; }
+  const ok = giorni.filter((g) => (ov && ov.checked) || !verifica(c, sq, monday(g)).bl.length);
+  if (!ok.length) { toast('Assegnazione bloccata: risolvi i punti indicati.', 'err'); return; }
+  const btn = $('#gsave'); if (btn) { btn.disabled = true; btn.textContent = 'Assegnazione…'; }
+  try {
+    for (const g of ok) {
+      const id = d.s + '_' + g, cur = G('assegnazioniG', id), fasce = (cur && cur.fasce) ? clone(cur.fasce) : (cur && cur.commessaId ? [{ id: uid(), commessaId: cur.commessaId, note: cur.note, dalle: '', alle: '' }] : []);
+      if (fasce.some((f) => f.commessaId === cid && !f.dalle && !f.alle)) continue;
+      fasce.push({ id: uid(), commessaId: cid, note, dalle: '', alle: '' });
+      await put('assegnazioniG', id, { squadraId: d.s, giorno: g, fasce });
+    }
+    closeModal();
+    toast(ok.length === giorni.length ? 'Assegnati ' + ok.length + (ok.length === 1 ? ' giorno.' : ' giorni.') : 'Assegnati ' + ok.length + ' giorni su ' + giorni.length + ' (gli altri bloccati da DURC o abilitazioni).', ok.length === giorni.length ? undefined : 'err');
+  } catch (e) { if (btn) { btn.disabled = false; btn.textContent = 'Assegna'; } }
 };
 A.planDel = async (d) => { try { await remove('assegnazioni', d.s + '_' + d.w); closeModal(); } catch (e) { /* già segnalato */ } };
 /* fasce orarie del giorno: elenco letto dal documento assegnazioniG (nuovo formato {fasce:[...]},
@@ -3167,7 +3209,7 @@ function planningSnapshotDi(dipId) {
   const wk0 = monday(today()), weeks = Array.from({ length: 8 }, (_, i) => addDays(wk0, 7 * i)), giorni = Array.from({ length: 7 }, (_, i) => addDays(wk0, i));
   const squadre = sqs.map((s) => ({
     id: s.id, nome: s.nome, capo: nomeD(G('dipendenti', s.capoId)) || '', membri: (s.membri || []).map((id) => nomeD(G('dipendenti', id))).filter(Boolean),
-    settimane: weeks.map((w) => { const a = G('assegnazioni', s.id + '_' + w), c = a && G('commesse', a.commessaId); return c ? { w, codice: c.codice, cliente: clienteNome(c.clienteId), tinta: tinta(c.id) } : { w }; }),
+    settimane: weeks.map((w) => { const a = G('assegnazioni', s.id + '_' + w), c = a && G('commesse', a.commessaId); return c ? { w, codice: c.codice, cliente: clienteNome(c.clienteId), tinta: tinta(c.id) } : { w, gg: ggChips(s.id, w) }; }),
     giorni: giorni.map((d) => {
       const e = effDay(s.id, d);
       const chips = (e ? e.fasce : []).map((fs) => { const c = G('commesse', fs.commessaId); return c ? { dalle: fs.dalle || '', alle: fs.alle || '', codice: c.codice, tinta: tinta(c.id) } : null; }).filter(Boolean);
