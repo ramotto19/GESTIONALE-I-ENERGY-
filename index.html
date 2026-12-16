@@ -1227,7 +1227,7 @@ const TIPI_CLI_STATO = [['POTENZIALE', 'Potenziale', 'amber'], ['ACQUISITO', 'Ac
 const ESITI_OFF = [['INVIATA', 'Inviata', 'blue'], ['TRATTATIVA', 'In trattativa', 'amber'], ['CONF_INVIATA', 'Conferma d’ordine inviata', 'purple'], ['ACCETTATA', 'Accettata', 'green'], ['RIFIUTATA', 'Rifiutata', 'red']];
 /* stato del cliente: se non è mai stato impostato si deduce (con commesse = acquisito), così i clienti già presenti non vanno toccati */
 const statoCli = (c) => c.stato || (D('commesse').some((x) => x.clienteId === c.id || ((G('clienti', x.clienteId) || {}).parentId === c.id)) ? 'ACQUISITO' : 'POTENZIALE');
-const TIPI_DOC_COMM = [['PROGETTO', 'Progetto'], ['SCHEMA', 'Schema elettrico / unifilare'], ['PLANIMETRIA', 'Planimetria'], ['SCHEDA_TECNICA', 'Scheda tecnica materiali'], ['VALUTAZIONE_ENERGETICA', 'Valutazione energetica'], ['BOLLETTA_CLIENTE', 'Bolletta cliente'], ['DICO', 'DICO e allegati'], ['ALTRO_TEC', 'Altro tecnico'], ['PREVENTIVO', 'Preventivo'], ['OFFERTA_ACCETTATA', 'Offerta accettata'], ['CONFERMA_ORDINE', 'Conferma d’ordine firmata'], ['CONTRATTO', 'Contratto'], ['ALTRO', 'Altro amministrativo']];
+const TIPI_DOC_COMM = [['PROGETTO', 'Progetto'], ['SCHEMA', 'Schema elettrico / unifilare'], ['PLANIMETRIA', 'Planimetria'], ['SCHEDA_TECNICA', 'Scheda tecnica materiali'], ['VALUTAZIONE_ENERGETICA', 'Valutazione energetica'], ['BOLLETTA_CLIENTE', 'Bolletta cliente'], ['DICO', 'DICO e allegati'], ['ALTRO_TEC', 'Altro tecnico'], ['PREVENTIVO', 'Preventivo'], ['OFFERTA_ACCETTATA', 'Offerta accettata'], ['CONFERMA_ORDINE', 'Conferma d’ordine firmata'], ['CONFERMA_GEN', 'Conferma d’ordine (da firmare)'], ['CONTRATTO', 'Contratto'], ['ALTRO', 'Altro amministrativo']];
 /* documenti del cliente, indipendenti dalle commesse, divisi in due gruppi:
    - azienda: documenti dell'azienda cliente (visura, DURC, contratto, identità…)
    - commessa/offerta: documenti tecnici o di cantiere (POS, progetti, bollette, planimetrie…) */
@@ -1241,7 +1241,7 @@ const docCliFields = (opts) => [{ k: 'tipo', l: 'Tipo di documento', t: 'select'
    in due sottocartelle diverse, cosi' restano separati anche lì. */
 const TIPI_DOC_TEC = ['PROGETTO', 'SCHEMA', 'PLANIMETRIA', 'SCHEDA_TECNICA', 'VALUTAZIONE_ENERGETICA', 'BOLLETTA_CLIENTE', 'DICO', 'ALTRO_TEC'];
 const DESCR_DOC_TEC = 'Progetto, schemi, planimetrie, schede tecniche, valutazioni energetiche, bollette del cliente, DICO e allegati.';
-const DESCR_DOC_AMM = 'Preventivo, offerta accettata, contratto e altri documenti amministrativi. La conferma d’ordine firmata ha il suo riquadro.';
+const DESCR_DOC_AMM = 'Preventivo, offerta accettata, conferma d’ordine da firmare, contratto e altri documenti amministrativi. La conferma d’ordine firmata ha il suo riquadro.';
 const descrBox = (t) => '<p class="small muted" style="margin:0 0 10px">' + esc(t) + '</p>';
 /* se il nome del file dice chiaramente cos'è e il tipo scelto porterebbe nel riquadro sbagliato (o è un generico "Altro"), vince il nome */
 const DOC_DA_NOME = [['DICO', /\bdi\.?co\b|dichiarazione di conformit/], ['CONFERMA_ORDINE', /conferma (d[ '’]?)?ordine/], ['PLANIMETRIA', /planimetri/], ['SCHEMA', /\bschema\b|unifilare/], ['SCHEDA_TECNICA', /scheda tecnica|datasheet/], ['BOLLETTA_CLIENTE', /bolletta/], ['CONTRATTO', /contratto/], ['PREVENTIVO', /preventivo|\bofferta\b/], ['PROGETTO', /\bprogetto\b/]];
@@ -1797,6 +1797,7 @@ async function offAccettata(cid, oid) {
   nuovaCommessa(preset, async (id) => {
     const arr = clone(G('clienti', cid).offerte || []).map((x) => (x.id === oid ? Object.assign({}, x, { commessaId: id }) : x));
     const doc2 = clone(G('clienti', cid)); doc2.offerte = arr; applyLocalWrite('clienti', cid, doc2); await patch('clienti', cid, { offerte: arr });
+    allegaOffertaAllaCommessa(cid, oid, id);
   });
 }
 /* Assegna un numero (OFF-anno-NNN) alle offerte già esistenti che non ne hanno uno. Le offerte
@@ -2731,6 +2732,31 @@ async function archiviaOffertaPdf(cid, oid, conf) {
 /* una alla volta: due salvataggi insieme sullo stesso cliente si sovrascriverebbero */
 let codaPdf = Promise.resolve();
 const archiviaInCoda = (cid, oid, conf) => { codaPdf = codaPdf.then(() => archiviaOffertaPdf(cid, oid, conf)).then((ok) => { if (ok) toast((conf ? 'Conferma d’ordine' : 'Offerta') + ' archiviata su Drive.'); }).catch((e) => toast('Copia su Drive non riuscita: ' + e.message, 'err')); return codaPdf; };
+/* collega alla commessa i PDF di preventivo e conferma già archiviati (stesso file su Drive, nessuna copia).
+   La conferma generata dall'app NON è quella firmata: tipo a parte, così l'avviso "manca la firmata" resta. */
+async function collegaPdfCommessa(cid, oid, commId) {
+  const c = G('clienti', cid), o = c && (c.offerte || []).find((x) => x.id === oid), com = G('commesse', commId); if (!o || !com) return;
+  const arr = clone(com.documentiAmm || []); let nuovi = 0;
+  [['PREVENTIVO', o.pdfOfferta, 'Preventivo ' + offNum(o)], ['CONFERMA_GEN', o.pdfConferma, 'Conferma d’ordine ' + confNum(o) + ' (da firmare)']].forEach((x) => {
+    if (!x[1] || arr.some((d) => d.file && d.file.id === x[1].id)) return;
+    const voce = { id: uid(), tipo: x[0], titolo: x[2].replace('  ', ' ').trim(), data: today(), scadenza: '', note: '', file: x[1], daOfferta: oid };
+    const i = arr.findIndex((d) => d.daOfferta === oid && d.tipo === x[0]);
+    if (i >= 0) arr[i] = Object.assign({}, voce, { id: arr[i].id }); else arr.push(voce);
+    nuovi++;
+  });
+  if (!nuovi) return;
+  const doc2 = clone(G('commesse', commId)); doc2.documentiAmm = arr; applyLocalWrite('commesse', commId, doc2); await patch('commesse', commId, { documentiAmm: arr });
+}
+/* offerta accettata: genera i due PDF e li salva nella documentazione amministrativa della nuova commessa */
+function allegaOffertaAllaCommessa(cid, oid, commId) {
+  codaPdf = codaPdf.then(async () => {
+    toast('Preparo preventivo e conferma d’ordine per la commessa…');
+    await archiviaOffertaPdf(cid, oid, false);
+    await archiviaOffertaPdf(cid, oid, true);
+    await collegaPdfCommessa(cid, oid, commId);
+    toast('Preventivo e conferma d’ordine salvati nella commessa.');
+  }).catch((e) => toast('Preventivo/conferma non salvati nella commessa: ' + e.message + ' Usa “Allinea Drive” in Clienti.', 'err'));
+}
 const creaCartellaCliente = (v) => api('resolveFolder', { folderPath: cliFolderNuovo(v) }).catch(() => toast('Cliente salvato, ma la cartella su Drive non è stata creata: usa “Allinea Drive”.', 'err'));
 let driveInCorso = false;
 A.driveAllinea = async () => {
@@ -2742,7 +2768,7 @@ A.driveAllinea = async () => {
   clienti.forEach((c) => (c.offerte || []).forEach((o) => {
     if (!o.preventivo) return;
     if (!o.pdfOfferta) lavori.push([c.id, o.id, false]);
-    if (!o.pdfConferma && (o.esito === 'ACCETTATA' || o.confInviata)) lavori.push([c.id, o.id, true]);
+    if (!o.pdfConferma && (o.esito === 'ACCETTATA' || o.confInviata || o.commessaId)) lavori.push([c.id, o.id, true]);
   }));
   for (let i = 0; i < clienti.length; i++) {
     toast('Cartelle clienti ' + (i + 1) + '/' + clienti.length + '…');
@@ -2752,6 +2778,9 @@ A.driveAllinea = async () => {
     toast('PDF ' + (i + 1) + '/' + lavori.length + '…');
     try { if (await archiviaOffertaPdf(lavori[i][0], lavori[i][1], lavori[i][2])) fatti++; } catch (e) { errori++; ultimo = e.message; }
   }
+  const daCollegare = [];
+  D('clienti').forEach((c) => (c.offerte || []).forEach((o) => { if (o.commessaId) daCollegare.push([c.id, o.id, o.commessaId]); }));
+  for (const x of daCollegare) { try { await collegaPdfCommessa(x[0], x[1], x[2]); } catch (e) { errori++; ultimo = e.message; } }
   driveInCorso = false;
   await confirmBox('Allineamento terminato: ' + clienti.length + ' clienti controllati, ' + fatti + ' PDF archiviati' + (errori ? ', ' + errori + ' errori (ultimo: ' + ultimo + '). Puoi rilanciarlo: riprende solo ciò che manca.' : '.'), 'OK');
 };
