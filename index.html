@@ -2493,7 +2493,7 @@ function preventivoHtml(c, o, conf) {
     (!conf && num(d.validitaGiorni) ? '<div style="margin-top:6px;font-size:12px;color:#333"><b>Validità:</b> offerta valida ' + num(d.validitaGiorni) + ' giorni (fino al ' + esc(fmtD(addDays(o.data || today(), num(d.validitaGiorni)))) + ').</div>' : '') +
     (!conf && d.tempi ? '<div style="margin-top:6px;font-size:12px;color:#333;white-space:pre-wrap"><b>Tempi di realizzazione:</b> ' + esc(d.tempi) + '</div>' : '') +
     (!conf && d.esclusioni ? '<div style="margin-top:6px;font-size:12px;color:#333;white-space:pre-wrap"><b>Esclusioni:</b>\n' + esc(d.esclusioni) + '</div>' : '') +
-    (d.note ? '<div style="margin-top:10px;font-size:12px;color:#333;white-space:pre-wrap"><b>Note e condizioni</b><br>' + esc(d.note) + '</div>' : '') +
+    (!conf && d.note ? '<div style="margin-top:10px;font-size:12px;color:#333;white-space:pre-wrap"><b>Note e condizioni</b><br>' + esc(d.note) + '</div>' : '') +
     (conf ? confArticoliHtml(d, a) : '') +
     '<div style="margin-top:24px;font-size:10px;color:#888">' + esc(a.nome) + ' · prezzi IVA ' + num(d.iva) + '% come indicato.</div></div>';
 }
@@ -2523,6 +2523,7 @@ function confArticoliHtml(d, a) {
     p('2. <b>Certificazioni supplementari:</b> eventuali certificati non standard o documentazioni aggiuntive dovranno essere espressamente richiesti dal Committente in fase d’ordine.') +
     h('Art. 5 – Standard esecutivi e sicurezza') +
     p('1. <b>Esecuzione a regola d’arte:</b> l’importo pattuito garantisce l’esecuzione delle opere in conformità alle norme di sicurezza vigenti, mediante l’impiego di personale qualificato e attrezzature idonee, con l’impegno di ridurre al minimo l’impatto e l’interferenza con le attività quotidiane del sito.') +
+    (d.note ? '<div style="margin-top:14px;font-size:12px;color:#333;white-space:pre-wrap"><b>Note e condizioni</b><br>' + esc(d.note) + '</div>' : '') +
     '<div style="font-size:11.5px;color:#222;margin:16px 0 0">Restiamo a Sua completa disposizione per qualsiasi ulteriore chiarimento in merito.</div>' +
     '<div style="display:flex;justify-content:space-between;margin-top:36px;font-size:12px"><div><b>Luogo e data:</b> _______________</div><div style="text-align:center"><b>Per accettazione</b><div style="margin-top:28px;border-top:1px solid #444;width:180px"></div></div></div>' +
     '</div>';
