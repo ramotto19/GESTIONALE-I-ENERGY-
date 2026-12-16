@@ -2489,16 +2489,43 @@ function preventivoHtml(c, o, conf) {
     '<div style="margin-top:14px;margin-left:auto;width:280px;font-size:13px"><div style="display:flex;justify-content:space-between;padding:4px 0"><span>Imponibile</span><b>' + eur2(T.imp) + '</b></div>' +
     (T.sconto > 0 ? '<div style="display:flex;justify-content:space-between;padding:4px 0"><span>Sconto' + scontoPct(d) + '</span><b>− ' + eur2(T.sconto) + '</b></div><div style="display:flex;justify-content:space-between;padding:4px 0"><span>Imponibile netto</span><b>' + eur2(T.netto) + '</b></div>' : '') +
     '<div style="display:flex;justify-content:space-between;padding:4px 0"><span>IVA ' + num(d.iva) + '%</span><b>' + eur2(T.iva) + '</b></div><div style="display:flex;justify-content:space-between;padding:8px 0;border-top:2px solid #1b1f23;font-size:16px"><b>Totale</b><b>' + eur2(T.tot) + '</b></div></div>' +
-    (function () { const pay = [num(d.antic) ? num(d.antic) + '% di anticipo all’ordine' : '', num(d.meta) ? num(d.meta) + '% a metà lavori' : '', num(d.saldo) ? num(d.saldo) + '% a saldo' : ''].filter(Boolean).join(', '); return pay ? '<div style="clear:both;margin-top:16px;font-size:12px;color:#333"><b>Pagamento:</b> ' + esc(pay) + '.' + (conf && a.iban ? ' Bonifico bancario a ' + esc(a.nome) + ', IBAN <b>' + esc(a.iban) + '</b>.' : '') + '</div>' : '<div style="clear:both;margin-top:16px"></div>'; })() +
+    (function () { const pay = [num(d.antic) ? num(d.antic) + '% di anticipo all’ordine' : '', num(d.meta) ? num(d.meta) + '% a metà lavori' : '', num(d.saldo) ? num(d.saldo) + '% a saldo' : ''].filter(Boolean).join(', '); if (conf) return '<div style="clear:both;margin-top:10px"></div>'; return pay ? '<div style="clear:both;margin-top:16px;font-size:12px;color:#333"><b>Pagamento:</b> ' + esc(pay) + '.' + (conf && a.iban ? ' Bonifico bancario a ' + esc(a.nome) + ', IBAN <b>' + esc(a.iban) + '</b>.' : '') + '</div>' : '<div style="clear:both;margin-top:16px"></div>'; })() +
     (!conf && num(d.validitaGiorni) ? '<div style="margin-top:6px;font-size:12px;color:#333"><b>Validità:</b> offerta valida ' + num(d.validitaGiorni) + ' giorni (fino al ' + esc(fmtD(addDays(o.data || today(), num(d.validitaGiorni)))) + ').</div>' : '') +
-    (d.tempi ? '<div style="margin-top:6px;font-size:12px;color:#333;white-space:pre-wrap"><b>Tempi di realizzazione:</b> ' + esc(d.tempi) + '</div>' : '') +
-    (d.esclusioni ? '<div style="margin-top:6px;font-size:12px;color:#333;white-space:pre-wrap"><b>Esclusioni:</b>\n' + esc(d.esclusioni) + '</div>' : '') +
+    (!conf && d.tempi ? '<div style="margin-top:6px;font-size:12px;color:#333;white-space:pre-wrap"><b>Tempi di realizzazione:</b> ' + esc(d.tempi) + '</div>' : '') +
+    (!conf && d.esclusioni ? '<div style="margin-top:6px;font-size:12px;color:#333;white-space:pre-wrap"><b>Esclusioni:</b>\n' + esc(d.esclusioni) + '</div>' : '') +
     (d.note ? '<div style="margin-top:10px;font-size:12px;color:#333;white-space:pre-wrap"><b>Note e condizioni</b><br>' + esc(d.note) + '</div>' : '') +
-    (conf ? '<div style="display:flex;justify-content:space-between;margin-top:30px;font-size:12px"><div><b>Luogo e data:</b> _______________</div><div style="text-align:center"><b>Per accettazione</b><div style="margin-top:28px;border-top:1px solid #444;width:180px"></div></div></div>' : '') +
+    (conf ? confArticoliHtml(d, a) : '') +
     '<div style="margin-top:24px;font-size:10px;color:#888">' + esc(a.nome) + ' · prezzi IVA ' + num(d.iva) + '% come indicato.</div></div>';
 }
 /* ---------- Conferma d'ordine (dopo accettazione offerta) ---------- */
 const CONF_INTRO = 'Ringraziandola per averci scelto e per essersi affidati a noi, confermiamo quanto precedentemente discusso in sede d’offerta. Di seguito i dettagli dell’ordine:';
+function confArticoliHtml(d, a) {
+  const pagBullets = [num(d.antic) ? num(d.antic) + '% all’accettazione del presente' : '', num(d.meta) ? num(d.meta) + '% a metà lavori' : '', num(d.saldo) ? num(d.saldo) + '% a fine lavori con revisione a consuntivo finale' : ''].filter(Boolean).map((x) => '<li>' + esc(x) + '</li>').join('');
+  const h = (t) => '<div style="font-weight:700;margin:14px 0 6px;font-size:13px">' + t + '</div>';
+  const p = (t) => '<div style="font-size:11.5px;color:#222;margin:4px 0;line-height:1.4">' + t + '</div>';
+  return '<div style="margin-top:18px">' +
+    h('Art. 1 – Accesso al cantiere, avvio e termine dei lavori') +
+    p('1. <b>Accesso alle aree:</b> con la sottoscrizione del presente ordine, il Committente si impegna a garantire all’Appaltatore il libero accesso ai locali e alle aree interessate dall’intervento, al fine di consentire la pianificazione, l’approntamento e l’organizzazione del cantiere.') +
+    p('2. <b>Condizioni di avvio:</b> resta espressamente inteso che l’effettivo inizio delle lavorazioni è subordinato alla formalizzazione degli accordi di pagamento e alla ricezione della conferma d’ordine.') +
+    p('3. <b>Termini di consegna:</b> ' + esc(d.tempi || TEMPI_DEF)) +
+    p('4. <b>Delimitazione della fine lavori:</b> il momento della prima accensione o della messa in funzione dell’impianto costituisce, e deve essere inteso, quale data di ultimazione o di fine installazione dello stesso.') +
+    h('Art. 2 – Corrispettivo, varianti e regime fiscale') +
+    p('1. Il pagamento del corrispettivo dovrà essere effettuato in favore di ' + esc(a.nome) + ' a mezzo bonifico bancario al seguente IBAN: <b>' + esc(a.iban || '') + '</b>') +
+    (pagBullets ? '<ul style="font-size:11.5px;color:#222;margin:4px 0 4px 18px;line-height:1.4">' + pagBullets + '</ul>' : '') +
+    p('2. <b>Varianti e opere suppletive:</b> qualsiasi modifica, variante o richiesta di prestazioni aggiuntive rispetto a quanto originariamente preventivato dovrà essere preventivamente concordata. Tali variazioni saranno computate separatamente e daranno diritto all’Appaltatore all’ottenimento di un corrispettivo supplementare.') +
+    p('3. <b>Regime fiscale:</b> all’importo contrattuale verrà applicata l’IVA nella misura di legge, ai sensi del D.P.R. 26 ottobre 1972, n. 633 e successive modifiche e integrazioni.') +
+    h('Art. 3 – Limiti di fornitura ed esclusioni oggettive') +
+    p('Sono espressamente escluse dall’appalto e rimarranno a totale carico e cura del Committente le seguenti opere e costi:') +
+    '<div style="font-size:11.5px;color:#222;margin:4px 0 4px 6px;line-height:1.4;white-space:pre-wrap">' + esc(d.esclusioni || ESCL_DEF) + '</div>' +
+    h('Art. 4 – Collaudo e rilascio della documentazione tecnica') +
+    p('1. <b>Rilascio certificazioni:</b> la documentazione tecnica, le dichiarazioni di conformità e i certificati previsti dalla normativa vigente verranno consegnati al Committente esclusivamente ad avvenuto saldo integrale del corrispettivo dovuto e previo collaudo positivo di tutte le opere.') +
+    p('2. <b>Certificazioni supplementari:</b> eventuali certificati non standard o documentazioni aggiuntive dovranno essere espressamente richiesti dal Committente in fase d’ordine.') +
+    h('Art. 5 – Standard esecutivi e sicurezza') +
+    p('1. <b>Esecuzione a regola d’arte:</b> l’importo pattuito garantisce l’esecuzione delle opere in conformità alle norme di sicurezza vigenti, mediante l’impiego di personale qualificato e attrezzature idonee, con l’impegno di ridurre al minimo l’impatto e l’interferenza con le attività quotidiane del sito.') +
+    '<div style="font-size:11.5px;color:#222;margin:16px 0 0">Restiamo a Sua completa disposizione per qualsiasi ulteriore chiarimento in merito.</div>' +
+    '<div style="display:flex;justify-content:space-between;margin-top:36px;font-size:12px"><div><b>Luogo e data:</b> _______________</div><div style="text-align:center"><b>Per accettazione</b><div style="margin-top:28px;border-top:1px solid #444;width:180px"></div></div></div>' +
+    '</div>';
+}
 function confermaHtml(c, o) { return preventivoHtml(c, o, true); }
 function confermaDoc(c, o) { return '<!doctype html><html><head><meta charset="utf-8"><style>@page{size:A4 portrait;margin:14mm}body{margin:0}</style></head><body>' + confermaHtml(c, o) + '</body></html>'; }
 /* "Conferma d'ordine": apre l'anteprima della mail al cliente (destinatario, oggetto e messaggio
