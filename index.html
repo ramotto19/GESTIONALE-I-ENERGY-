@@ -2509,7 +2509,8 @@ function confMailBody(c, o) {
   const rif = confNum(o), rifOff = offNum(o);
   return { to: c.email || '', sub: 'Conferma d’ordine n° ' + rif + (o.titolo ? ' – ' + o.titolo : ''), body: 'Spett.le ' + c.ragioneSociale + ',\n\nin allegato trova la conferma d’ordine relativa alla nostra offerta' + (rifOff ? ' n° ' + rifOff : '') + '.\nRestiamo a disposizione per qualsiasi chiarimento.\n\nCordiali saluti,' };
 }
-A.prevConferma = (d) => {
+A.prevConferma = async (d) => {
+  if (S.prev) await A.prevSave(d);
   const c = G('clienti', d.id); if (!c) return; const o = (c.offerte || []).find((x) => x.id === d.x); if (!o) return;
   const m = confMailBody(c, o);
   openModal('<h2 style="margin-top:0">Conferma d’ordine — invia al cliente</h2>' +
