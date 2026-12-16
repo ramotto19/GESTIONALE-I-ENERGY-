@@ -4641,6 +4641,13 @@ async function driveEnsureFolderPath(token, segments) {
   driveFolderCache.set(cacheKey, p);
   try { return await p; } catch (e) { driveFolderCache.delete(cacheKey); throw e; }
 }
+async function driveSetSharing(token, fileId) {
+  await driveFetch(token, 'https://www.googleapis.com/drive/v3/files/' + fileId + '/permissions', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ role: 'reader', type: 'anyone' })
+  });
+}
+
 /* ---------- selettore di file Google Drive (per collegare documenti già esistenti) ---------- */
 let pickerLoadPromise = null;
 function loadPickerApi() {
