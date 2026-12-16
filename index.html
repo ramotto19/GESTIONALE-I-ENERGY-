@@ -397,7 +397,7 @@ async function submitForm() {
       else if (!file && !lk && v && v.url) v = null;
       if (file) {
         try { btn.disabled = true; btn.textContent = 'Caricamento file in corso…'; v = await uploadFile(file, folderPath()); }
-        catch (e) { err.textContent = 'Caricamento del file non riuscito: ' + errMsg(e); resetBtn(); return; }
+        catch (e) { err.textContent = 'Caricamento del file non riuscito: ' + e.message; resetBtn(); return; }
       }
       /* se la copia precedente era stata caricata da noi (ha un id, a differenza di un link
          scelto con "Sfoglia Drive") e non è più quella attuale, la vecchia copia su Drive viene
@@ -417,7 +417,7 @@ async function submitForm() {
              backend (lo stesso motivo per cui "Registro ore" ora carica a piccoli gruppi) */
           const fp = folderPath();
           for (let k = 0; k < files.length; k++) { btn.textContent = 'Caricamento foto ' + (k + 1) + '/' + files.length + '…'; v.push(await uploadFile(files[k], fp)); }
-        } catch (e3) { err.textContent = 'Caricamento dei file non riuscito: ' + errMsg(e3); resetBtn(); return; }
+        } catch (e3) { err.textContent = 'Caricamento dei file non riuscito: ' + e3.message; resetBtn(); return; }
       } else v = [];
     } else { v = el ? el.value.trim() : ''; if (t === 'number') v = v === '' ? '' : num(v); }
     if (f.req && (v === '' || v == null || (Array.isArray(v) && !v.length))) { err.textContent = 'Compila il campo: ' + f.l; if (el && el.focus) el.focus(); return; }
