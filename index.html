@@ -2495,7 +2495,7 @@ function preventivoHtml(c, o, conf) {
     (!conf && d.esclusioni ? '<div style="margin-top:6px;font-size:12px;color:#333;white-space:pre-wrap"><b>Esclusioni:</b>\n' + esc(d.esclusioni) + '</div>' : '') +
     (!conf && d.note ? '<div style="margin-top:10px;font-size:12px;color:#333;white-space:pre-wrap"><b>Note e condizioni</b><br>' + esc(d.note) + '</div>' : '') +
     (conf ? confArticoliHtml(d, a) : '') +
-    '<div style="margin-top:24px;font-size:10px;color:#888">' + esc(a.nome) + ' · prezzi IVA ' + num(d.iva) + '% come indicato.</div></div>';
+    '<div style="margin-top:24px;font-size:10px;color:#888">' + esc(a.nome) + ' · IVA applicata nella misura di legge o, su richiesta del cliente, secondo il regime previsto per situazioni particolari.</div></div>';
 }
 /* ---------- Conferma d'ordine (dopo accettazione offerta) ---------- */
 const CONF_INTRO = 'Ringraziandola per averci scelto e per essersi affidati a noi, confermiamo quanto precedentemente discusso in sede d’offerta. Di seguito i dettagli dell’ordine:';
