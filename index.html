@@ -2454,8 +2454,12 @@ function voceDescr(v) {
   else if (v.tipo === 'ONERI') det = n(v.perc) ? n(v.perc) + '%' : '';
   return { base: base, det: det };
 }
-function preventivoHtml(c, o) {
-  const a = az(), d = migraPrev(S.prev || clone(o.preventivo || nuovoPrev())), T = prevTotals(d);
+const CONF_COND = ['intro', 'tempi', 'esclusioni', 'note', 'antic', 'meta', 'saldo'];
+/* dati del documento: la conferma d'ordine parte dal preventivo salvato e ha le sue note/condizioni
+   modificabili (o.confCond), che non toccano l'offerta */
+function confDati(o) { const d = migraPrev(clone(o.preventivo || nuovoPrev())); const cc = o.confCond || {}; CONF_COND.forEach((k) => { if (cc[k] !== undefined) d[k] = cc[k]; }); if (!d.intro) d.intro = CONF_INTRO; return d; }
+function preventivoHtml(c, o, conf) {
+  const a = az(), d = conf ? confDati(o) : migraPrev(S.prev || clone(o.preventivo || nuovoPrev())), T = prevTotals(d);
   const showQ = d.mostraQta === true;
   const showPU = !!d.mostraPrezzoU;
   const tdB = 'border-bottom:1px solid #e3e3e3';
@@ -2472,7 +2476,7 @@ function preventivoHtml(c, o) {
   }).join('');
   const inteR = [a.indirizzo, ['Tel. ' + a.telefono, a.fax ? 'Fax ' + a.fax : ''].filter(Boolean).join(' · '), [a.email, a.web].filter(Boolean).join(' · '), a.piva ? 'P.IVA ' + a.piva : ''].filter(Boolean).map((x) => '<div style="font-size:10.5px;color:#555">' + esc(x) + '</div>').join('');
   return '<div style="font-family:Arial,Helvetica,sans-serif;color:#1b1f23;max-width:760px;margin:0 auto">' +
-    '<div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #1b1f23;padding-bottom:10px;margin-bottom:16px"><div><img src="' + LOGO_IE + '" alt="i-energy" style="height:54px;display:block;margin-bottom:6px">' + inteR + '</div><div style="text-align:right"><img src="' + TUV_IE + '" alt="certificazioni" style="height:40px;display:block;margin:0 0 8px auto"><div style="font-size:22px;font-weight:800;letter-spacing:1px;color:#1b1f23">OFFERTA</div>' + (offNum(o) ? '<div style="font-size:12px;color:#555">n° ' + esc(offNum(o)) + '</div>' : '') + (d.riferimento ? '<div style="font-size:11px;color:#888">Rif. ' + esc(d.riferimento) + '</div>' : '') + '<div style="font-size:12px;color:#555">' + esc(fmtD(o.data || today())) + '</div></div></div>' +
+    '<div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #1b1f23;padding-bottom:10px;margin-bottom:16px"><div><img src="' + LOGO_IE + '" alt="i-energy" style="height:54px;display:block;margin-bottom:6px">' + inteR + '</div><div style="text-align:right"><img src="' + TUV_IE + '" alt="certificazioni" style="height:40px;display:block;margin:0 0 8px auto"><div style="font-size:22px;font-weight:800;letter-spacing:1px;color:#1b1f23">' + (conf ? 'CONFERMA D’ORDINE' : 'OFFERTA') + '</div>' + ((conf ? confNum(o) : offNum(o)) ? '<div style="font-size:12px;color:#555">n° ' + esc(conf ? confNum(o) : offNum(o)) + '</div>' : '') + (conf && offNum(o) ? '<div style="font-size:11px;color:#888">Rif. offerta ' + esc(offNum(o)) + '</div>' : '') + (d.riferimento ? '<div style="font-size:11px;color:#888">Rif. ' + esc(d.riferimento) + '</div>' : '') + '<div style="font-size:12px;color:#555">' + esc(fmtD(o.data || today())) + '</div></div></div>' +
     '<div style="margin-bottom:12px"><div style="font-size:11px;color:#888;text-transform:uppercase">Spett.le</div><div style="font-size:15px;font-weight:700">' + esc(c.ragioneSociale) + '</div>' + [[c.indirizzo, c.citta, c.provincia].filter(Boolean).join(', '), c.piva ? 'P.IVA ' + c.piva : ''].filter(Boolean).map((x) => '<div style="font-size:12px;color:#555">' + esc(x) + '</div>').join('') + '</div>' +
     (d.intro ? '<div style="font-size:12.5px;color:#333;margin-bottom:12px;line-height:1.4">' + esc(d.intro) + '</div>' : '') +
     (o.titolo ? '<div style="font-size:15px;font-weight:700;margin-bottom:8px">' + esc(o.titolo) + '</div>' : '') +
@@ -2485,75 +2489,17 @@ function preventivoHtml(c, o) {
     '<div style="margin-top:14px;margin-left:auto;width:280px;font-size:13px"><div style="display:flex;justify-content:space-between;padding:4px 0"><span>Imponibile</span><b>' + eur2(T.imp) + '</b></div>' +
     (T.sconto > 0 ? '<div style="display:flex;justify-content:space-between;padding:4px 0"><span>Sconto' + scontoPct(d) + '</span><b>− ' + eur2(T.sconto) + '</b></div><div style="display:flex;justify-content:space-between;padding:4px 0"><span>Imponibile netto</span><b>' + eur2(T.netto) + '</b></div>' : '') +
     '<div style="display:flex;justify-content:space-between;padding:4px 0"><span>IVA ' + num(d.iva) + '%</span><b>' + eur2(T.iva) + '</b></div><div style="display:flex;justify-content:space-between;padding:8px 0;border-top:2px solid #1b1f23;font-size:16px"><b>Totale</b><b>' + eur2(T.tot) + '</b></div></div>' +
-    (function () { const pay = [num(d.antic) ? num(d.antic) + '% di anticipo all’ordine' : '', num(d.meta) ? num(d.meta) + '% a metà lavori' : '', num(d.saldo) ? num(d.saldo) + '% a saldo' : ''].filter(Boolean).join(', '); return pay ? '<div style="clear:both;margin-top:16px;font-size:12px;color:#333"><b>Pagamento:</b> ' + esc(pay) + '.</div>' : '<div style="clear:both;margin-top:16px"></div>'; })() +
-    (num(d.validitaGiorni) ? '<div style="margin-top:6px;font-size:12px;color:#333"><b>Validità:</b> offerta valida ' + num(d.validitaGiorni) + ' giorni (fino al ' + esc(fmtD(addDays(o.data || today(), num(d.validitaGiorni)))) + ').</div>' : '') +
+    (function () { const pay = [num(d.antic) ? num(d.antic) + '% di anticipo all’ordine' : '', num(d.meta) ? num(d.meta) + '% a metà lavori' : '', num(d.saldo) ? num(d.saldo) + '% a saldo' : ''].filter(Boolean).join(', '); return pay ? '<div style="clear:both;margin-top:16px;font-size:12px;color:#333"><b>Pagamento:</b> ' + esc(pay) + '.' + (conf && a.iban ? ' Bonifico bancario a ' + esc(a.nome) + ', IBAN <b>' + esc(a.iban) + '</b>.' : '') + '</div>' : '<div style="clear:both;margin-top:16px"></div>'; })() +
+    (!conf && num(d.validitaGiorni) ? '<div style="margin-top:6px;font-size:12px;color:#333"><b>Validità:</b> offerta valida ' + num(d.validitaGiorni) + ' giorni (fino al ' + esc(fmtD(addDays(o.data || today(), num(d.validitaGiorni)))) + ').</div>' : '') +
     (d.tempi ? '<div style="margin-top:6px;font-size:12px;color:#333;white-space:pre-wrap"><b>Tempi di realizzazione:</b> ' + esc(d.tempi) + '</div>' : '') +
     (d.esclusioni ? '<div style="margin-top:6px;font-size:12px;color:#333;white-space:pre-wrap"><b>Esclusioni:</b>\n' + esc(d.esclusioni) + '</div>' : '') +
     (d.note ? '<div style="margin-top:10px;font-size:12px;color:#333;white-space:pre-wrap"><b>Note e condizioni</b><br>' + esc(d.note) + '</div>' : '') +
+    (conf ? '<div style="display:flex;justify-content:space-between;margin-top:30px;font-size:12px"><div><b>Luogo e data:</b> _______________</div><div style="text-align:center"><b>Per accettazione</b><div style="margin-top:28px;border-top:1px solid #444;width:180px"></div></div></div>' : '') +
     '<div style="margin-top:24px;font-size:10px;color:#888">' + esc(a.nome) + ' · prezzi IVA ' + num(d.iva) + '% come indicato.</div></div>';
 }
 /* ---------- Conferma d'ordine (dopo accettazione offerta) ---------- */
 const CONF_INTRO = 'Ringraziandola per averci scelto e per essersi affidati a noi, confermiamo quanto precedentemente discusso in sede d’offerta. Di seguito i dettagli dell’ordine:';
-function confHeaderHtml(a) {
-  const inteR = [a.indirizzo, ['Tel. ' + a.telefono, a.fax ? 'Fax ' + a.fax : ''].filter(Boolean).join(' · '), [a.email, a.web].filter(Boolean).join(' · '), a.piva ? 'P.IVA ' + a.piva : ''].filter(Boolean).map((x) => '<div style="font-size:10.5px;color:#555">' + esc(x) + '</div>').join('');
-  return '<div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #1b1f23;padding-bottom:10px;margin-bottom:16px"><div><img src="' + LOGO_IE + '" alt="i-energy" style="height:50px;display:block;margin-bottom:6px">' + inteR + '</div><img src="' + TUV_IE + '" alt="certificazioni" style="height:46px;align-self:flex-start"></div>';
-}
-function confArticoliHtml(d, a) {
-  const pagBullets = [num(d.antic) ? num(d.antic) + '% all’accettazione del presente' : '', num(d.meta) ? num(d.meta) + '% a metà lavori' : '', num(d.saldo) ? num(d.saldo) + '% a fine lavori con revisione a consuntivo finale' : ''].filter(Boolean).map((x) => '<li>' + esc(x) + '</li>').join('');
-  const h = (t) => '<div style="font-weight:700;margin:14px 0 6px;font-size:13px">' + t + '</div>';
-  const p = (t) => '<div style="font-size:11.5px;color:#222;margin:4px 0;line-height:1.4">' + t + '</div>';
-  return '<div style="margin-top:18px">' +
-    h('Art. 1 – Accesso al cantiere, avvio e termine dei lavori') +
-    p('1. <b>Accesso alle aree:</b> con la sottoscrizione del presente ordine, il Committente si impegna a garantire all’Appaltatore il libero accesso ai locali e alle aree interessate dall’intervento, al fine di consentire la pianificazione, l’approntamento e l’organizzazione del cantiere.') +
-    p('2. <b>Condizioni di avvio:</b> resta espressamente inteso che l’effettivo inizio delle lavorazioni è subordinato alla formalizzazione degli accordi di pagamento e alla ricezione della conferma d’ordine.') +
-    p('3. <b>Termini di consegna:</b> ' + esc(d.tempi || TEMPI_DEF)) +
-    p('4. <b>Delimitazione della fine lavori:</b> il momento della prima accensione o della messa in funzione dell’impianto costituisce, e deve essere inteso, quale data di ultimazione o di fine installazione dello stesso.') +
-    h('Art. 2 – Corrispettivo, varianti e regime fiscale') +
-    p('1. Il pagamento del corrispettivo dovrà essere effettuato in favore di ' + esc(a.nome) + ' a mezzo bonifico bancario al seguente IBAN: <b>' + esc(a.iban || '') + '</b>') +
-    (pagBullets ? '<ul style="font-size:11.5px;color:#222;margin:4px 0 4px 18px;line-height:1.4">' + pagBullets + '</ul>' : '') +
-    p('2. <b>Varianti e opere suppletive:</b> qualsiasi modifica, variante o richiesta di prestazioni aggiuntive rispetto a quanto originariamente preventivato dovrà essere preventivamente concordata. Tali variazioni saranno computate separatamente e daranno diritto all’Appaltatore all’ottenimento di un corrispettivo supplementare.') +
-    p('3. <b>Regime fiscale:</b> all’importo contrattuale verrà applicata l’IVA nella misura di legge, ai sensi del D.P.R. 26 ottobre 1972, n. 633 e successive modifiche e integrazioni.') +
-    h('Art. 3 – Limiti di fornitura ed esclusioni oggettive') +
-    p('Sono espressamente escluse dall’appalto e rimarranno a totale carico e cura del Committente le seguenti opere e costi:') +
-    '<div style="font-size:11.5px;color:#222;margin:4px 0 4px 6px;line-height:1.4;white-space:pre-wrap">' + esc(d.esclusioni || ESCL_DEF) + '</div>' +
-    h('Art. 4 – Collaudo e rilascio della documentazione tecnica') +
-    p('1. <b>Rilascio certificazioni:</b> la documentazione tecnica, le dichiarazioni di conformità e i certificati previsti dalla normativa vigente verranno consegnati al Committente esclusivamente ad avvenuto saldo integrale del corrispettivo dovuto e previo collaudo positivo di tutte le opere.') +
-    p('2. <b>Certificazioni supplementari:</b> eventuali certificati non standard o documentazioni aggiuntive dovranno essere espressamente richiesti dal Committente in fase d’ordine.') +
-    h('Art. 5 – Standard esecutivi e sicurezza') +
-    p('1. <b>Esecuzione a regola d’arte:</b> l’importo pattuito garantisce l’esecuzione delle opere in conformità alle norme di sicurezza vigenti, mediante l’impiego di personale qualificato e attrezzature idonee, con l’impegno di ridurre al minimo l’impatto e l’interferenza con le attività quotidiane del sito.') +
-    '<div style="font-size:11.5px;color:#222;margin:16px 0 0">Restiamo a Sua completa disposizione per qualsiasi ulteriore chiarimento in merito.</div>' +
-    '<div style="display:flex;justify-content:space-between;margin-top:36px;font-size:12px"><div><b>Luogo e data:</b> _______________</div><div style="text-align:center"><b>Per accettazione</b><div style="margin-top:28px;border-top:1px solid #444;width:180px"></div></div></div>' +
-    '</div>';
-}
-function confermaHtml(c, o) {
-  const a = az(), d = migraPrev(clone(o.preventivo || nuovoPrev())), T = prevTotals(d);
-  const showQ = d.mostraQta === true;
-  const showPU = !!d.mostraPrezzoU;
-  const tdC = 'border:1px solid #cfcfcf';
-  const righe = clientLines(d).map((x) => {
-    const qStr = (showQ && num(x.q)) ? (num(x.q) + (x.um ? ' ' + x.um : '')) : '';
-    const puStr = (showPU && num(x.q)) ? (eur2(r2(x.importo / num(x.q))) + (x.um ? '/' + x.um : '')) : '';
-    return '<tr>' +
-      '<td style="padding:7px 9px;' + tdC + '"><b>' + esc(x.nome || '—') + '</b>' +
-      (x.descrEstesa ? '<div style="font-size:11px;color:#444;white-space:pre-wrap;margin-top:3px">' + esc(x.descrEstesa) + '</div>' : '') +
-      '</td>' +
-      (showQ ? '<td style="padding:7px 9px;' + tdC + ';text-align:right;white-space:nowrap;vertical-align:top;color:#555;font-size:12px">' + esc(qStr) + '</td>' : '') +
-      (showPU ? '<td style="padding:7px 9px;' + tdC + ';text-align:right;white-space:nowrap;vertical-align:top;color:#555;font-size:12px">' + esc(puStr) + '</td>' : '') +
-      '<td style="padding:7px 9px;' + tdC + ';text-align:right;white-space:nowrap;vertical-align:top">' + eur2(x.importo) + '</td></tr>';
-  }).join('');
-  const totRow = (l, v, bold) => '<tr><td style="padding:7px 9px;border:1px solid #cfcfcf' + (bold ? ';font-weight:700' : '') + '">' + l + '</td><td style="padding:7px 9px;border:1px solid #cfcfcf;text-align:right;white-space:nowrap' + (bold ? ';font-weight:700' : '') + '">' + eur2(v) + '</td></tr>';
-  return '<div style="font-family:Arial,Helvetica,sans-serif;color:#1b1f23;max-width:760px;margin:0 auto">' + confHeaderHtml(a) +
-    '<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:14px"><div style="font-size:15px"><b>Conferma d’ordine:</b> n° ' + esc(confNum(o)) + '</div><div style="text-align:right;font-size:12px"><div style="font-weight:700">Spett.le ' + esc(c.ragioneSociale) + '</div>' + [[c.indirizzo].filter(Boolean).join(''), [c.citta, c.provincia ? '(' + c.provincia + ')' : ''].filter(Boolean).join(' ')].filter(Boolean).map((x) => '<div style="color:#555">' + esc(x) + '</div>').join('') + '</div></div>' +
-    '<div style="font-size:12.5px;color:#222;margin-bottom:12px;line-height:1.4">' + esc(CONF_INTRO) + '</div>' +
-    '<table style="width:100%;border-collapse:collapse;font-size:12.5px"><thead><tr>' +
-    '<th style="text-align:left;padding:7px 9px;border:1px solid #1b1f23;background:#1b1f23;color:#fff">Prodotti e servizi</th>' +
-    (showQ ? '<th style="text-align:right;padding:7px 9px;border:1px solid #1b1f23;background:#1b1f23;color:#fff;white-space:nowrap">Q.tà</th>' : '') +
-    (showPU ? '<th style="text-align:right;padding:7px 9px;border:1px solid #1b1f23;background:#1b1f23;color:#fff;white-space:nowrap">Prezzo un.</th>' : '') +
-    '<th style="text-align:right;padding:7px 9px;border:1px solid #1b1f23;background:#1b1f23;color:#fff">Totale</th>' +
-    '</tr></thead><tbody>' + righe +
-    totRow('Totale imponibile', T.imp) + (T.sconto > 0 ? totRow('Sconto' + scontoPct(d), -T.sconto) + totRow('Imponibile netto', T.netto) : '') + totRow('IVA ' + num(d.iva) + '%', T.iva) + totRow('Totale complessivo', T.tot, true) + '</tbody></table>' +
-    confArticoliHtml(d, a) + '</div>';
-}
+function confermaHtml(c, o) { return preventivoHtml(c, o, true); }
 function confermaDoc(c, o) { return '<!doctype html><html><head><meta charset="utf-8"><style>@page{size:A4 portrait;margin:14mm}body{margin:0}</style></head><body>' + confermaHtml(c, o) + '</body></html>'; }
 /* "Conferma d'ordine": apre l'anteprima della mail al cliente (destinatario, oggetto e messaggio
    modificabili), con anteprima/salvataggio del PDF e invio. L'invio automatico passa dall'azione
@@ -2572,7 +2518,13 @@ A.prevConferma = (d) => {
     '<div class="fld"><label>Oggetto</label><input id="cm_sub" value="' + esc(m.sub) + '"></div>' +
     '<div class="fld"><label>Messaggio</label><textarea id="cm_body" rows="6">' + esc(m.body) + '</textarea></div>' +
     '<p class="small muted">Tocca prima “Anteprima / salva PDF” per salvare la conferma, poi “Invia al cliente”.</p>' +
-    '<div class="row" style="flex-wrap:wrap;gap:8px"><button class="btn" data-a="close">Chiudi</button><button class="btn" data-a="prevConfPdf" data-id="' + esc(c.id) + '" data-x="' + esc(o.id) + '">Anteprima / salva PDF</button><button class="btn p" data-a="prevConfSend" data-id="' + esc(c.id) + '" data-x="' + esc(o.id) + '">Invia al cliente</button></div>', true);
+    '<div class="row" style="flex-wrap:wrap;gap:8px"><button class="btn" data-a="close">Chiudi</button><button class="btn" data-a="prevConfNote" data-id="' + esc(c.id) + '" data-x="' + esc(o.id) + '">Modifica note e condizioni</button><button class="btn" data-a="prevConfPdf" data-id="' + esc(c.id) + '" data-x="' + esc(o.id) + '">Anteprima / salva PDF</button><button class="btn p" data-a="prevConfSend" data-id="' + esc(c.id) + '" data-x="' + esc(o.id) + '">Invia al cliente</button></div>', true);
+};
+A.prevConfNote = (d) => {
+  const c = G('clienti', d.id), o = c && (c.offerte || []).find((x) => x.id === d.x); if (!o) return;
+  const v = confDati(o);
+  openForm({ title: 'Note e condizioni della conferma d’ordine', wide: true, info: 'Valgono solo per la conferma d’ordine: l’offerta non cambia. I valori di partenza sono quelli del preventivo.', values: v, fields: [{ k: 'intro', l: 'Premessa', t: 'textarea' }, { k: 'tempi', l: 'Tempi di realizzazione', t: 'textarea' }, { k: 'esclusioni', l: 'Esclusioni', t: 'textarea' }, { k: 'note', l: 'Note e condizioni', t: 'textarea' }, { k: 'antic', l: 'Anticipo %', t: 'number', half: true }, { k: 'meta', l: 'Metà lavori %', t: 'number', half: true }, { k: 'saldo', l: 'Saldo %', t: 'number', half: true }],
+    onSave: async (nv) => { const arr = clone(G('clienti', d.id).offerte || []), i = arr.findIndex((x) => x.id === d.x); if (i < 0) return; arr[i].confCond = {}; CONF_COND.forEach((k) => { arr[i].confCond[k] = nv[k] === undefined ? '' : nv[k]; }); const doc2 = clone(G('clienti', d.id)); doc2.offerte = arr; applyLocalWrite('clienti', d.id, doc2); await patch('clienti', d.id, { offerte: arr }); toast('Note della conferma salvate.'); } });
 };
 A.prevConfPdf = (d) => { const c = G('clienti', d.id), o = c && (c.offerte || []).find((x) => x.id === d.x); if (o) printHtml(confermaHtml(c, o), true, 'Conferma ordine ' + (confNum(o) || c.ragioneSociale), true); };
 A.prevConfSend = async (d) => {
