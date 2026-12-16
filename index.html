@@ -1742,7 +1742,7 @@ function vClienti() {
   });
   const tabs = '<div class="tabs" role="tablist">' + [['tutti', 'Tutti (' + tutti.length + ')'], ['ACQUISITO', 'Acquisiti (' + nA + ')'], ['POTENZIALE', 'Potenziali (' + nP + ')']].map((t) => '<button class="tab' + (f === t[0] ? ' on' : '') + '" data-a="cfil" data-t="' + t[0] + '">' + t[1] + '</button>').join('') + '</div>';
   const t = tbl([{ h: 'Cliente', f: (c) => cliPadre(c) ? '<span class="muted" style="padding-left:18px">↳</span> <b>' + esc(c.ragioneSociale) + '</b>' : '<b>' + esc(c.ragioneSociale) + '</b>' + (cliPrincipale(c) ? ' ' + bd('Principale', 'purple') + (cliSubs(c.id).length ? '<div class="small muted">' + cliSubs(c.id).length + (cliSubs(c.id).length === 1 ? ' sottocliente' : ' sottoclienti') + '</div>' : '') : '') }, { h: 'Stato', f: (c) => stBadge(TIPI_CLI_STATO, statoCli(c)) }, { h: 'Città', f: (c) => esc(c.citta) }, { h: 'Referente', f: (c) => esc(c.referente) + '<div class="small muted">' + esc([c.telefono, c.email].filter(Boolean).join(' · ')) + '</div>' }, { h: 'Commesse', r: true, f: (c) => D('commesse').filter((x) => x.clienteId === c.id).length || '—' }, { h: 'Offerte', r: true, f: (c) => (c.offerte || []).length || '—' }], cs, { empty: 'Nessun cliente in questo elenco.', row: (c) => 'data-a="goRef" data-r="cliente" data-id="' + esc(c.id) + '"' });
-  return pageHead('Clienti', 'Clienti potenziali (offerte e preventivi) e acquisiti (commesse). I clienti principali raccolgono i loro sottoclienti.', '<button class="btn p" data-a="cliNew">Nuovo cliente</button>') + tabs + '<div class="fbar"><input id="q" data-in="q" placeholder="Cerca cliente" aria-label="Cerca" value="' + esc(S.q) + '"></div><div class="card">' + t + '</div>';
+  return pageHead('Clienti', 'Clienti potenziali (offerte e preventivi) e acquisiti (commesse). I clienti principali raccolgono i loro sottoclienti.', '<button class="btn" data-a="driveAllinea">Allinea Drive</button><button class="btn p" data-a="cliNew">Nuovo cliente</button>') + tabs + '<div class="fbar"><input id="q" data-in="q" placeholder="Cerca cliente" aria-label="Cerca" value="' + esc(S.q) + '"></div><div class="card">' + t + '</div>';
 }
 A.cfil = (d) => { S.cfil = d.t; queueRender(); };
 const offFields = () => [{ k: 'titolo', l: 'Oggetto dell’offerta', req: true }, { k: 'data', l: 'Data', t: 'date', half: true }, { k: 'importo', l: 'Importo (€)', t: 'number', half: true }, { k: 'esito', l: 'Esito', t: 'select', half: true, opts: ESITI_OFF }, { k: 'file', l: 'Offerta / preventivo (file)', t: 'file' }, { k: 'note', l: 'Note', t: 'textarea' }];
@@ -2479,7 +2479,7 @@ A.prevOpen = (d) => { const c = G('clienti', d.id); if (!c) return; const o = (c
 function rifAuto() { const now = new Date(), mm = String(now.getMonth() + 1).padStart(2, '0'); let n = 0; D('clienti').forEach((c) => (c.offerte || []).forEach((o) => { if (String((o.preventivo || {}).riferimento || '').indexOf(now.getFullYear() + '-' + mm) === 0) n++; })); return now.getFullYear() + '-' + mm + '-M' + String(n + 1).padStart(2, '0'); }
 A.prevNew = (d) => { const c = G('clienti', d.id); if (!c) return; openForm({ title: 'Nuovo preventivo', fields: [{ k: 'titolo', l: 'Oggetto dell’offerta', req: true, ph: 'Es. Impianto FV 6 kW + accumulo' }], values: {}, onSave: async (v) => { const pv = nuovoPrev(); const o = { id: uid(), numero: nextNumOff(), data: today(), esito: 'TRATTATIVA', titolo: v.titolo, preventivo: pv, documenti: [] }, arr = clone(G('clienti', d.id).offerte || []); arr.push(o); const doc2 = clone(G('clienti', d.id)); doc2.offerte = arr; applyLocalWrite('clienti', d.id, doc2); await patch('clienti', d.id, { offerte: arr }); S.prev = clone(pv); go('preventivo', d.id, o.id); } }); };
 A.prevSave = async (d) => { const arr = clone(G('clienti', d.id).offerte || []), i = arr.findIndex((x) => x.id === d.x); if (i < 0) { toast('Offerta non trovata.', 'err'); return; } const T = prevTotals(S.prev); arr[i].preventivo = clone(S.prev); arr[i].importo = T.netto; const doc2 = clone(G('clienti', d.id)); doc2.offerte = arr; applyLocalWrite('clienti', d.id, doc2); try { await patch('clienti', d.id, { offerte: arr }); toast('Preventivo salvato · al cliente ' + eur2(T.tot) + ' IVA inclusa · margine ' + T.margineEff + '%.'); } catch (e) { toast('Salvataggio non riuscito.', 'err'); } };
-A.prevPdf = async (d) => { await A.prevSave(d); const c = G('clienti', d.id), o = (c.offerte || []).find((x) => x.id === d.x); if (o) printHtml(preventivoHtml(c, o), true, 'Offerta ' + (offNum(o) || c.ragioneSociale), true); };
+A.prevPdf = async (d) => { await A.prevSave(d); const c = G('clienti', d.id), o = (c.offerte || []).find((x) => x.id === d.x); if (o) { printHtml(preventivoHtml(c, o), true, 'Offerta ' + (offNum(o) || c.ragioneSociale), true); archiviaInCoda(d.id, d.x, false); } };
 A.prevDocNew = (d) => { const c = G('clienti', d.id); if (!c) return; openForm({ title: 'Allega documento', info: 'Bolletta, progetto, foto di sopralluogo, scheda tecnica…', fields: [{ k: 'titolo', l: 'Titolo', req: true }, { k: 'tipo', l: 'Tipo', t: 'select', req: true, half: true, opts: DOC_TIPI }, { k: 'file', l: 'File', t: 'file' }], values: { tipo: 'BOLLETTA' }, folder: cliFolder(c).concat(['Offerte e preventivi', 'Documenti']), onSave: async (v) => { const arr = clone(G('clienti', d.id).offerte || []), i = arr.findIndex((x) => x.id === d.x); if (i < 0) return; arr[i].documenti = (arr[i].documenti || []).concat([{ id: uid(), titolo: v.titolo, tipo: v.tipo, file: v.file }]); const doc2 = clone(G('clienti', d.id)); doc2.offerte = arr; applyLocalWrite('clienti', d.id, doc2); await patch('clienti', d.id, { offerte: arr }); } }); };
 A.prevDocDel = async (d) => { if (!(await confirmBox('Togliere questo documento dall’offerta?', 'Togli'))) return; const arr = clone(G('clienti', S.id).offerte || []), i = arr.findIndex((x) => x.id === S.tab); if (i < 0) return; arr[i].documenti = (arr[i].documenti || []).filter((x) => x.id !== d.did); const doc2 = clone(G('clienti', S.id)); doc2.offerte = arr; applyLocalWrite('clienti', S.id, doc2); await patch('clienti', S.id, { offerte: arr }); };
 A.prevAccetta = async (d) => { await A.prevSave(d); const arr = clone(G('clienti', d.id).offerte || []), i = arr.findIndex((x) => x.id === d.x); if (i >= 0) { arr[i].esito = 'ACCETTATA'; const doc2 = clone(G('clienti', d.id)); doc2.offerte = arr; applyLocalWrite('clienti', d.id, doc2); await patch('clienti', d.id, { offerte: arr }); } offAccettata(d.id, d.x); };
@@ -2597,7 +2597,7 @@ A.prevConfNote = (d) => {
   openForm({ title: 'Note e condizioni della conferma d’ordine', wide: true, info: 'Valgono solo per la conferma d’ordine: l’offerta non cambia. I valori di partenza sono quelli del preventivo.', values: v, fields: (famigliaCli(c).length > 1 ? [{ k: 'spettId', l: 'Spettabile (destinatario)', t: 'select', half: true, opts: famigliaCli(c).map((x) => [x.id, x.ragioneSociale]), hint: 'Vuoto = ' + c.ragioneSociale }, { k: 'rifId', l: 'In riferimento a (facoltativo)', t: 'select', half: true, opts: famigliaCli(c).map((x) => [x.id, x.ragioneSociale]) }] : []).concat([{ k: 'intro', l: 'Premessa', t: 'textarea' }, { k: 'tempi', l: 'Tempi di realizzazione', t: 'textarea' }, { k: 'esclusioni', l: 'Esclusioni', t: 'textarea' }, { k: 'note', l: 'Note e condizioni', t: 'textarea' }, { k: 'pagamento', l: 'Modalità di pagamento (una per riga)', t: 'textarea' }, { k: 'antic', l: 'Anticipo % (se non scrivi il testo sopra)', t: 'number', half: true }, { k: 'meta', l: 'Metà lavori %', t: 'number', half: true }, { k: 'saldo', l: 'Saldo %', t: 'number', half: true }]),
     onSave: async (nv) => { const arr = clone(G('clienti', d.id).offerte || []), i = arr.findIndex((x) => x.id === d.x); if (i < 0) return; arr[i].confCond = {}; CONF_COND.forEach((k) => { arr[i].confCond[k] = nv[k] === undefined ? '' : nv[k]; }); const doc2 = clone(G('clienti', d.id)); doc2.offerte = arr; applyLocalWrite('clienti', d.id, doc2); await patch('clienti', d.id, { offerte: arr }); toast('Note della conferma salvate.'); } });
 };
-A.prevConfPdf = (d) => { const c = G('clienti', d.id), o = c && (c.offerte || []).find((x) => x.id === d.x); if (o) printHtml(confermaHtml(c, o), true, 'Conferma ordine ' + (confNum(o) || c.ragioneSociale), true); };
+A.prevConfPdf = (d) => { const c = G('clienti', d.id), o = c && (c.offerte || []).find((x) => x.id === d.x); if (o) { printHtml(confermaHtml(c, o), true, 'Conferma ordine ' + (confNum(o) || c.ragioneSociale), true); archiviaInCoda(d.id, d.x, true); } };
 I.confTo = () => { const el = document.getElementById('cm_to'); if (el) el.value = [].slice.call(document.querySelectorAll('.cm_chk')).filter((x) => x.checked && x.dataset.e).map((x) => x.dataset.e).join(', '); };
 const confMarcaInviata = async (cid, oid, to, manuale) => { const arr = clone(G('clienti', cid).offerte || []), i = arr.findIndex((x) => x.id === oid); if (i < 0) return; arr[i].confInviata = { data: today(), a: to, manuale: !!manuale }; if (arr[i].esito !== 'ACCETTATA') arr[i].esito = 'CONF_INVIATA'; const doc2 = clone(G('clienti', cid)); doc2.offerte = arr; applyLocalWrite('clienti', cid, doc2); await patch('clienti', cid, { offerte: arr }); };
 A.prevConfSend = async (d) => {
@@ -2671,9 +2671,68 @@ A.cliDocNewAz = (d) => { const c = G('clienti', d.id); if (!c) return; editSub({
 A.cliDocEdit = (d) => { const c = G('clienti', d.id); if (!c) return; const i = (c.documenti || []).findIndex((x) => x.id === d.x); if (i < 0) return; const az = ((c.documenti[i].cat) || 'AZIENDA') === 'AZIENDA'; editSub({ col: 'clienti', id: d.id, key: 'documenti', i, title: 'Documento', fields: docCliFields(az ? TIPI_DOC_CLI_AZ : TIPI_DOC_CLI_COM), folder: cliFolder(c).concat([az ? 'Documenti azienda' : 'Documenti commesse']) }); };
 /* cartella Drive di un nuovo cliente: se è un sottocliente va dentro quella del principale */
 const cliFolderNuovo = (out) => { const p = out.parentId ? G('clienti', out.parentId) : null; return p ? ['Clienti', p.ragioneSociale, 'Sottoclienti', out.ragioneSociale || 'Nuovo sottocliente'] : ['Clienti', out.ragioneSociale || 'Nuovo cliente']; };
-A.cliNew = () => openForm({ title: 'Nuovo cliente', fields: clienteFields({ parentOpts: cliParentOpts(null) }), values: { stato: 'POTENZIALE' }, folder: cliFolderNuovo, onSave: (v) => put('clienti', newId('clienti'), v) });
-A.cliNewSub = (d) => { const p = G('clienti', d.id); if (!p) return; openForm({ title: 'Nuovo sottocliente di ' + p.ragioneSociale, info: 'Privato o azienda che ti arriva tramite ' + p.ragioneSociale + ': avrà la sua scheda con offerte, preventivi, commesse e documenti.', fields: clienteFields({ noMain: true }), values: { stato: 'POTENZIALE' }, folder: (out) => ['Clienti', p.ragioneSociale, 'Sottoclienti', out.ragioneSociale || 'Nuovo sottocliente'], onSave: (v) => put('clienti', newId('clienti'), Object.assign({}, v, { parentId: p.id })) }); };
+A.cliNew = () => openForm({ title: 'Nuovo cliente', fields: clienteFields({ parentOpts: cliParentOpts(null) }), values: { stato: 'POTENZIALE' }, folder: cliFolderNuovo, onSave: async (v) => { await put('clienti', newId('clienti'), v); creaCartellaCliente(v); } });
+A.cliNewSub = (d) => { const p = G('clienti', d.id); if (!p) return; openForm({ title: 'Nuovo sottocliente di ' + p.ragioneSociale, info: 'Privato o azienda che ti arriva tramite ' + p.ragioneSociale + ': avrà la sua scheda con offerte, preventivi, commesse e documenti.', fields: clienteFields({ noMain: true }), values: { stato: 'POTENZIALE' }, folder: (out) => ['Clienti', p.ragioneSociale, 'Sottoclienti', out.ragioneSociale || 'Nuovo sottocliente'], onSave: async (v) => { const n = Object.assign({}, v, { parentId: p.id }); await put('clienti', newId('clienti'), n); creaCartellaCliente(n); } }); };
 A.cliEdit = (d) => { const c = G('clienti', d.id), n = D('commesse').filter((x) => x.clienteId === c.id).length, ns = cliSubs(c.id).length; openForm({ title: cliPadre(c) ? 'Sottocliente' : 'Cliente', fields: clienteFields({ parentOpts: cliParentOpts(c.id), noMain: !!cliPadre(c) }), values: Object.assign({}, c, { stato: statoCli(c) }), info: [n ? n + ' commesse collegate' : '', ns ? ns + (ns === 1 ? ' sottocliente collegato' : ' sottoclienti collegati') + ': per eliminare questo cliente sposta o elimina prima i sottoclienti' : ''].filter(Boolean).join(' · '), folder: cliFolder(c), onSave: (v) => patch('clienti', c.id, v), onDelete: n || ns || !S.admin ? null : () => remove('clienti', c.id) }); };
+
+/* ---------- archivio su Drive: cartelle dei clienti e PDF di offerte e conferme d'ordine ----------
+   Il PDF si genera nel browser (html2pdf) dentro un iframe isolato largo come un foglio, così gli stili
+   dell'app e lo schermo del telefono non cambiano l'impaginazione. */
+const PDF_LIB = 'https://cdn.jsdelivr.net/npm/html2pdf.js@0.14.0/dist/html2pdf.bundle.min.js';
+async function pdfBlob(html) {
+  const f = document.createElement('iframe'); f.setAttribute('aria-hidden', 'true');
+  f.style.cssText = 'position:fixed;left:-10000px;top:0;width:800px;height:1200px;border:0';
+  document.body.appendChild(f);
+  try {
+    const d = f.contentDocument; d.open(); d.write('<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#fff}</style></head><body>' + html + '</body></html>'); d.close();
+    await new Promise((res, rej) => { const sc = d.createElement('script'); sc.src = PDF_LIB; sc.onload = res; sc.onerror = () => rej(new Error('Impossibile preparare il PDF: controlla la connessione.')); d.head.appendChild(sc); });
+    return await f.contentWindow.html2pdf().set({ margin: 12, image: { type: 'jpeg', quality: 0.95 }, html2canvas: { scale: 2, windowWidth: 800 }, jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }, pagebreak: { mode: ['css', 'legacy'], avoid: ['tr', 'li', 'img'] } }).from(d.body.firstElementChild).outputPdf('blob');
+  } finally { f.remove(); }
+}
+/* crea (o ricrea) il PDF di un'offerta o della sua conferma e lo mette nella cartella del cliente; la versione precedente va in Scaduti */
+async function archiviaOffertaPdf(cid, oid, conf) {
+  const c = G('clienti', cid), o = c && (c.offerte || []).find((x) => x.id === oid);
+  if (!o || !o.preventivo) return false;
+  /* preventivoHtml usa la bozza aperta (S.prev) se c'è: qui deve usare solo i dati salvati di QUESTA offerta */
+  const bozza = S.prev; S.prev = null; let html;
+  try { html = conf ? confermaHtml(c, o) : preventivoHtml(c, o); } finally { S.prev = bozza; }
+  const nome = ((conf ? 'Conferma ordine ' + (confNum(o) || c.ragioneSociale) : 'Offerta ' + (offNum(o) || c.ragioneSociale))).replace(/[\\/:*?"<>|]+/g, ' ').trim() + '.pdf';
+  const folder = cliFolder(c).concat(['Offerte e preventivi', conf ? 'Conferme d’ordine' : 'Preventivi']);
+  const file = await uploadFile(new File([await pdfBlob(html)], nome, { type: 'application/pdf' }), folder);
+  const k = conf ? 'pdfConferma' : 'pdfOfferta';
+  const arr = clone(G('clienti', cid).offerte || []), i = arr.findIndex((x) => x.id === oid); if (i < 0) return false;
+  const vecchio = arr[i][k]; arr[i][k] = file;
+  const doc2 = clone(G('clienti', cid)); doc2.offerte = arr; applyLocalWrite('clienti', cid, doc2); await patch('clienti', cid, { offerte: arr });
+  if (vecchio && vecchio.id) archiveDriveFile(vecchio.id, folder);
+  return true;
+}
+/* una alla volta: due salvataggi insieme sullo stesso cliente si sovrascriverebbero */
+let codaPdf = Promise.resolve();
+const archiviaInCoda = (cid, oid, conf) => { codaPdf = codaPdf.then(() => archiviaOffertaPdf(cid, oid, conf)).then((ok) => { if (ok) toast((conf ? 'Conferma d’ordine' : 'Offerta') + ' archiviata su Drive.'); }).catch((e) => toast('Copia su Drive non riuscita: ' + e.message, 'err')); return codaPdf; };
+const creaCartellaCliente = (v) => api('resolveFolder', { folderPath: cliFolderNuovo(v) }).catch(() => toast('Cliente salvato, ma la cartella su Drive non è stata creata: usa “Allinea Drive”.', 'err'));
+let driveInCorso = false;
+A.driveAllinea = async () => {
+  if (driveInCorso) return;
+  if (!(await confirmBox('Creo su Drive le cartelle dei clienti che mancano e i PDF di offerte e conferme d’ordine non ancora archiviati. Ci vogliono alcuni minuti: tieni l’app aperta.', 'Avvia'))) return;
+  driveInCorso = true;
+  let errori = 0, ultimo = '', fatti = 0;
+  const clienti = D('clienti'), lavori = [];
+  clienti.forEach((c) => (c.offerte || []).forEach((o) => {
+    if (!o.preventivo) return;
+    if (!o.pdfOfferta) lavori.push([c.id, o.id, false]);
+    if (!o.pdfConferma && (o.esito === 'ACCETTATA' || o.confInviata)) lavori.push([c.id, o.id, true]);
+  }));
+  for (let i = 0; i < clienti.length; i++) {
+    toast('Cartelle clienti ' + (i + 1) + '/' + clienti.length + '…');
+    try { await api('resolveFolder', { folderPath: cliFolder(clienti[i]) }); } catch (e) { errori++; ultimo = e.message; }
+  }
+  for (let i = 0; i < lavori.length; i++) {
+    toast('PDF ' + (i + 1) + '/' + lavori.length + '…');
+    try { if (await archiviaOffertaPdf(lavori[i][0], lavori[i][1], lavori[i][2])) fatti++; } catch (e) { errori++; ultimo = e.message; }
+  }
+  driveInCorso = false;
+  await confirmBox('Allineamento terminato: ' + clienti.length + ' clienti controllati, ' + fatti + ' PDF archiviati' + (errori ? ', ' + errori + ' errori (ultimo: ' + ultimo + '). Puoi rilanciarlo: riprende solo ciò che manca.' : '.'), 'OK');
+};
 
 /* ---------- personale ---------- */
 const abInfo = (d) => { let ok = 0, sc = 0, sca = 0; (d.abilitazioni || []).filter((a) => !a.archiviato).forEach((a) => { if (!a.dataScadenza || a.dataScadenza >= today() && diff(a.dataScadenza, today()) > 30) ok++; else if (a.dataScadenza >= today()) sc++; else sca++; }); return { ok, sc, sca }; };
