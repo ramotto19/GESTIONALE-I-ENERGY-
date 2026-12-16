@@ -397,7 +397,7 @@ async function submitForm() {
       else if (!file && !lk && v && v.url) v = null;
       if (file) {
         try { btn.disabled = true; btn.textContent = 'Caricamento file in corso…'; v = await uploadFile(file, folderPath()); }
-        catch (e) { err.textContent = 'Caricamento del file non riuscito.'; resetBtn(); return; }
+        catch (e) { err.textContent = 'Caricamento del file non riuscito: ' + errMsg(e); resetBtn(); return; }
       }
       /* se la copia precedente era stata caricata da noi (ha un id, a differenza di un link
          scelto con "Sfoglia Drive") e non è più quella attuale, la vecchia copia su Drive viene
@@ -417,7 +417,7 @@ async function submitForm() {
              backend (lo stesso motivo per cui "Registro ore" ora carica a piccoli gruppi) */
           const fp = folderPath();
           for (let k = 0; k < files.length; k++) { btn.textContent = 'Caricamento foto ' + (k + 1) + '/' + files.length + '…'; v.push(await uploadFile(files[k], fp)); }
-        } catch (e3) { err.textContent = 'Caricamento dei file non riuscito.'; resetBtn(); return; }
+        } catch (e3) { err.textContent = 'Caricamento dei file non riuscito: ' + errMsg(e3); resetBtn(); return; }
       } else v = [];
     } else { v = el ? el.value.trim() : ''; if (t === 'number') v = v === '' ? '' : num(v); }
     if (f.req && (v === '' || v == null || (Array.isArray(v) && !v.length))) { err.textContent = 'Compila il campo: ' + f.l; if (el && el.focus) el.focus(); return; }
@@ -4251,7 +4251,7 @@ async function scriptOnce(action, params) {
   const r0 = await sb.auth.getSession();
   const tok = r0 && r0.data && r0.data.session ? r0.data.session.access_token : ID_TOKEN;
   const body = Object.assign({ action: action, idToken: tok }, params || {});
-  const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 25000);
+  const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), action === 'upload' ? 180000 : 25000);
   let res;
   try { res = await fetch(CONFIG.SCRIPT_URL, { method: 'POST', body: JSON.stringify(body), signal: ctrl.signal }); }
   catch (e) { const err = new Error('Impossibile contattare il backend. Controlla la connessione.'); err.transient = true; throw err; }
@@ -4268,7 +4268,7 @@ async function api(action, params) {
     catch (e0) {
       const e = (e0 && e0.message !== undefined && !e0.transient && e0.code) ? sbErr(e0) : e0;
       lastErr = e;
-      if (!e.transient || i === 2) throw e;
+      if (!e.transient || i === 2 || action === 'upload') throw e; /* ripetere un upload può creare doppioni */
       await new Promise((res) => setTimeout(res, 1200 * (i + 1)));
     }
   }
@@ -4563,7 +4563,7 @@ function getDriveToken(interactive) {
       else resolve(null);
     };
     driveTokenClient.error_callback = () => { clearTimeout(timer); driveTokenRequest = null; resolve(null); };
-    try { driveTokenClient.requestAccessToken({ prompt: '' }); }
+    try { driveTokenClient.requestAccessToken({ prompt: '', hint: (WHOAMI_CACHE && WHOAMI_CACHE.email) || '' }); }
     catch (e) { clearTimeout(timer); driveTokenRequest = null; resolve(null); }
   });
   return driveTokenRequest;
@@ -4641,24 +4641,6 @@ async function driveEnsureFolderPath(token, segments) {
   driveFolderCache.set(cacheKey, p);
   try { return await p; } catch (e) { driveFolderCache.delete(cacheKey); throw e; }
 }
-async function driveUploadDirect(token, folderId, file) {
-  const boundary = 'gi-' + uid();
-  const metadata = { name: file.name, parents: [folderId] };
-  const head = '--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify(metadata) + '\r\n--' + boundary + '\r\nContent-Type: ' + (file.type || 'application/octet-stream') + '\r\n\r\n';
-  const tail = '\r\n--' + boundary + '--';
-  const body = new Blob([head, file, tail]);
-  const res = await driveFetch(token, 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name', {
-    method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + boundary }, body: body
-  });
-  return res.json();
-}
-async function driveSetSharing(token, fileId) {
-  await driveFetch(token, 'https://www.googleapis.com/drive/v3/files/' + fileId + '/permissions', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ role: 'reader', type: 'anyone' })
-  });
-}
-
 /* ---------- selettore di file Google Drive (per collegare documenti già esistenti) ---------- */
 let pickerLoadPromise = null;
 function loadPickerApi() {
@@ -4796,17 +4778,9 @@ function driveBrowseMulti(btn) {
     toast('Collegate ' + picked.length + ' foto: al salvataggio non verrà caricata nessuna copia. Rese visibili a chiunque abbia il link, per mostrarne l’anteprima.');
   })();
 }
-async function uploadDirectToDrive(file, folderPath) {
-  const token = await acquireDriveToken();
-  if (!token) return null;
-  const folderId = (folderPath && folderPath.length) ? await driveEnsureFolderPath(token, folderPath) : await driveEnsureFolder(token);
-  const uploaded = await driveUploadDirect(token, folderId, file);
-  if (!uploaded || !uploaded.id) return null;
-  await driveSetSharing(token, uploaded.id);
-  return { id: uploaded.id, name: file.name, url: 'https://drive.google.com/file/d/' + uploaded.id + '/view' };
-}
 /* caricamento via Apps Script: più lento (passa dal backend) ma sempre disponibile,
-   usato quando l'accesso diretto a Drive non è (ancora, o più) autorizzato */
+   unico percorso di caricamento: il browser (permesso drive.file) non può scrivere nelle cartelle
+   create da Apps Script */
 function uploadViaAppsScript(file, folderPath) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -4824,16 +4798,7 @@ function uploadViaAppsScript(file, folderPath) {
 
 assets = {
   upload: async (file, folderPath) => {
-    try {
-      const direct = await uploadDirectToDrive(file, folderPath);
-      if (direct) return direct;
-    } catch (e) {
-      /* si svuota il token salvato solo se l'errore è davvero di autorizzazione (401/403): un
-         errore diverso (rete, 429, 500 momentaneo…) non significa che il token non vada più
-         bene, e buttarlo via comunque costringeva a richiedere di nuovo l'accesso a Google alla
-         prossima occasione anche quando non serviva. */
-      if (e && (e.status === 401 || e.status === 403)) clearSavedDriveToken();
-    }
+    if (file.size > 35 * 1024 * 1024) throw new Error('Il file supera 35 MB: caricalo su Drive e collegalo con "Sfoglia Drive".');
     return uploadViaAppsScript(file, folderPath);
   }
 };
