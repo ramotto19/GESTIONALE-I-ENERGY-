@@ -1462,7 +1462,10 @@ function tabDocumenti(c) {
   const coAvviso = coOk ? '' : '<div class="alert amber" style="margin-bottom:10px">Manca la conferma d’ordine firmata: caricala qui sotto.</div>';
   const coT = coAvviso + tbl(colDocComm, coDocs, { empty: 'Nessuna conferma d’ordine firmata caricata.', row: (x) => 'data-a="docCommEdit" data-id="' + esc(c.id) + '" data-x="' + esc(x.id) + '"' });
   const coCard = card('Conferma d’ordine firmata', coT, '<button class="btn p sm" data-a="docCoNew" data-id="' + esc(c.id) + '">+ Carica conferma firmata</button>');
-  return coCard + card('Documenti della commessa', t, '<button class="btn p sm" data-a="docNew" data-commessa="' + esc(c.id) + '">+ Carica documento</button>') + card('Progetti e documentazione tecnica', docT, '<button class="btn p sm" data-a="docTecNew" data-id="' + esc(c.id) + '">+ Documento</button>') + fotoCard(c, 'fotoSopralluogo', 'Foto sopralluogo') + fotoCard(c, 'fotoInstallazione', 'Foto installazione');
+  /* tutti gli altri allegati della commessa (DICO, contratto, altro…): senza questo riquadro, chi li caricava da qui non li ritrovava */
+  const docsAltri = (c.documentiAmm || []).filter((x) => !TIPI_DOC_TEC.includes(x.tipo) && x.tipo !== 'CONFERMA_ORDINE').sort((a, b) => String(b.data || '').localeCompare(String(a.data || '')));
+  const altriCard = card('Documentazione amministrativa', tbl(colDocComm, docsAltri, { empty: 'Nessun documento: DICO, contratto, preventivo, altro…', row: (x) => 'data-a="docCommEdit" data-id="' + esc(c.id) + '" data-x="' + esc(x.id) + '"' }), '<button class="btn p sm" data-a="docCommNew" data-id="' + esc(c.id) + '">+ Documento</button>');
+  return coCard + altriCard + card('Documenti della commessa', t, '<button class="btn p sm" data-a="docNew" data-commessa="' + esc(c.id) + '">+ Carica documento</button>') + card('Progetti e documentazione tecnica', docT, '<button class="btn p sm" data-a="docTecNew" data-id="' + esc(c.id) + '">+ Documento</button>') + fotoCard(c, 'fotoSopralluogo', 'Foto sopralluogo') + fotoCard(c, 'fotoInstallazione', 'Foto installazione');
 }
 function tabSquadre(c) {
   const as = D('assegnazioni').filter((a) => a.commessaId === c.id).sort((a, b) => a.settimana.localeCompare(b.settimana));
