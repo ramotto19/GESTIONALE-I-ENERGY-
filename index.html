@@ -734,7 +734,7 @@ const clienteNome = (id) => { const c = G('clienti', id); return c ? c.ragioneSo
 const cliPadre = (c) => (c && c.parentId ? G('clienti', c.parentId) || null : null);
 const cliSubs = (id) => D('clienti').filter((x) => x.parentId === id).sort(byStr((x) => x.ragioneSociale));
 /* destinatario dell'offerta/conferma: "Spettabile" + (facoltativo) "in riferimento a". Scelti tra la famiglia del cliente (lui, il principale, i sottoclienti) */
-const famigliaCli = (c) => { const p = cliPadre(c), out = [c]; if (p) { out.push(p); cliSubs(p.id).forEach((x) => { if (x.id !== c.id) out.push(x); }); } else cliSubs(c.id).forEach((x) => out.push(x)); return out; };
+const famigliaCli = (c) => { const p = cliPadre(c), out = [c]; if (p) out.push(p); else cliSubs(c.id).forEach((x) => out.push(x)); return out; };
 const destInfo = (c, d) => { d = d || {}; const sp = (d.spettId && G('clienti', d.spettId)) || c, rf = d.rifId && d.rifId !== sp.id ? G('clienti', d.rifId) : null; return { sp, rf }; };
 const destAnag = (x) => [[x.indirizzo, x.citta, x.provincia].filter(Boolean).join(', '), x.piva ? 'P.IVA ' + x.piva : ''].filter(Boolean).map((t) => '<div style="font-size:12px;color:#555">' + esc(t) + '</div>').join('');
 const destHtml = (c, d) => { const i = destInfo(c, d); return '<div style="margin-bottom:12px"><div style="font-size:11px;color:#888;text-transform:uppercase">Spett.le</div><div style="font-size:15px;font-weight:700">' + esc(i.sp.ragioneSociale) + '</div>' + destAnag(i.sp) + (i.rf ? '<div style="font-size:11px;color:#888;text-transform:uppercase;margin-top:8px">In riferimento a</div><div style="font-size:13px;font-weight:700">' + esc(i.rf.ragioneSociale) + '</div>' + destAnag(i.rf) : '') + '</div>'; };
