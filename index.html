@@ -2580,7 +2580,8 @@ A.prevConferma = async (d) => {
   const m = confMailBody(c, o);
   openModal('<h2 style="margin-top:0">Conferma d’ordine — invia al cliente</h2>' +
     (m.to ? '' : '<p class="small" style="color:#b00000;margin-top:0">Questo cliente non ha un’email: aggiungila nella scheda cliente per inviarla.</p>') +
-    '<div class="fld"><label>A (email cliente)</label><input id="cm_to" type="email" value="' + esc(m.to) + '" placeholder="email@cliente.it"></div>' +
+    (famigliaCli(c).length > 1 ? '<div class="fld"><label>Invia a</label>' + famigliaCli(c).map((x) => '<label class="row" style="gap:6px;align-items:center;font-size:13px;margin:2px 0;cursor:pointer"><input type="checkbox" class="cm_chk" data-in="confTo" data-e="' + esc(x.email || '') + '"' + (x.email ? '' : ' disabled') + (x.email && m.to === x.email ? ' checked' : '') + ' style="width:auto;margin:0"> ' + esc(x.ragioneSociale) + (cliPadre(c) && x.id === cliPadre(c).id ? ' (principale)' : '') + ' <span class="small muted">' + esc(x.email || 'nessuna email: aggiungila nella scheda') + '</span></label>').join('') + '</div>' : '') +
+    '<div class="fld"><label>A (email, più indirizzi separati da virgola)</label><input id="cm_to" type="text" value="' + esc(m.to) + '" placeholder="email@cliente.it"></div>' +
     '<div class="fld"><label>Oggetto</label><input id="cm_sub" value="' + esc(m.sub) + '"></div>' +
     '<div class="fld"><label>Messaggio</label><textarea id="cm_body" rows="6">' + esc(m.body) + '</textarea></div>' +
     '<p class="small muted">Tocca prima “Anteprima / salva PDF” per salvare la conferma, poi “Invia al cliente”.</p>' +
@@ -2593,6 +2594,7 @@ A.prevConfNote = (d) => {
     onSave: async (nv) => { const arr = clone(G('clienti', d.id).offerte || []), i = arr.findIndex((x) => x.id === d.x); if (i < 0) return; arr[i].confCond = {}; CONF_COND.forEach((k) => { arr[i].confCond[k] = nv[k] === undefined ? '' : nv[k]; }); const doc2 = clone(G('clienti', d.id)); doc2.offerte = arr; applyLocalWrite('clienti', d.id, doc2); await patch('clienti', d.id, { offerte: arr }); toast('Note della conferma salvate.'); } });
 };
 A.prevConfPdf = (d) => { const c = G('clienti', d.id), o = c && (c.offerte || []).find((x) => x.id === d.x); if (o) printHtml(confermaHtml(c, o), true, 'Conferma ordine ' + (confNum(o) || c.ragioneSociale), true); };
+I.confTo = () => { const el = document.getElementById('cm_to'); if (el) el.value = [].slice.call(document.querySelectorAll('.cm_chk')).filter((x) => x.checked && x.dataset.e).map((x) => x.dataset.e).join(', '); };
 A.prevConfSend = async (d) => {
   const c = G('clienti', d.id), o = c && (c.offerte || []).find((x) => x.id === d.x); if (!o) return;
   const to = ((document.getElementById('cm_to') || {}).value || '').trim(), sub = (document.getElementById('cm_sub') || {}).value || '', body = (document.getElementById('cm_body') || {}).value || '';
@@ -2603,7 +2605,7 @@ A.prevConfSend = async (d) => {
   } catch (e) {
     toast('Apro l’app email: allega il PDF salvato e invia.');
     closeModal();
-    try { location.href = 'mailto:' + encodeURIComponent(to) + '?subject=' + encodeURIComponent(sub) + '&body=' + encodeURIComponent(body); } catch (e2) { /* ignora */ }
+    try { location.href = 'mailto:' + to.split(/\s*[,;]\s*/).filter(Boolean).map(encodeURIComponent).join(',') + '?subject=' + encodeURIComponent(sub) + '&body=' + encodeURIComponent(body); } catch (e2) { /* ignora */ }
   }
 };
 function preventivoDoc(c, o) { return '<!doctype html><html><head><meta charset="utf-8"><style>@page{size:A4 portrait;margin:12mm}body{margin:0}</style></head><body>' + preventivoHtml(c, o) + '</body></html>'; }
