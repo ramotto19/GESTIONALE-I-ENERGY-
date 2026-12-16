@@ -235,8 +235,13 @@ async function uploadFile(file, folderPath) { if (!assets) throw new Error('asse
    facile da trovare (es. Personale/Mario Rossi/Documenti personali/Scaduti).
    Va in background, senza bloccare il salvataggio: se fallisce (permessi, file già sparito…)
    non succede nulla di grave, resta solo un file da spostare a mano in futuro. */
-async function archiveDriveFile(id, folderPath) {
-  if (!id) return;
+async function archiveDriveFile(id, folderPath, opts) {
+  if (!id) return false;
+  /* opts.dest: percorso di destinazione completo (usato per i dipendenti non più in forza →
+     Personale/Scaduti/<Nome>/…); senza, si usa <cartella>/Scaduti. Restituisce true solo se lo
+     spostamento è davvero riuscito, così chi chiama non segna come archiviato un file rimasto
+     dov'era. */
+  const dest = (opts && opts.dest) || (folderPath || []).concat('Scaduti');
   try {
     /* solo il token già in cache, MAI una richiesta interattiva: questo spostamento parte da
        solo in sottofondo dopo il salvataggio di un modulo, non da un click diretto dell'utente
@@ -245,16 +250,22 @@ async function archiveDriveFile(id, folderPath) {
        Se non c'è un token pronto si passa dritti al metodo di riserva via Apps Script. */
     const token = driveTokenMem || loadSavedDriveToken();
     if (token) {
-      const destId = await driveEnsureFolderPath(token, (folderPath || []).concat('Scaduti'));
+      const destId = await driveEnsureFolderPath(token, dest);
       const info = await driveFetch(token, 'https://www.googleapis.com/drive/v3/files/' + id + '?fields=parents');
       const cur = await info.json();
       const vecchi = (cur.parents || []).filter((p) => p !== destId).join(',');
       await driveFetch(token, 'https://www.googleapis.com/drive/v3/files/' + id + '?addParents=' + encodeURIComponent(destId) + (vecchi ? '&removeParents=' + encodeURIComponent(vecchi) : '') + '&fields=id,parents', { method: 'PATCH' });
-      return;
+      return true;
     }
   } catch (e) { /* si tenta il metodo di riserva */ }
-  try { await api('archiveFile', { fileId: id, folderPath: folderPath || [] }); } catch (e2) { /* pulizia non essenziale */ }
+  try { await api('archiveFile', { fileId: id, folderPath: (opts && opts.dest) ? opts.dest.slice(0, -1) : (folderPath || []) }); return true; } catch (e2) { return false; /* pulizia non essenziale */ }
 }
+/* file di un record: oggetti allegato ({id, url/name}) tra i valori diretti di un oggetto, anche
+   dentro un elenco di allegati (campi file e foto multiple). Serve per non lasciare orfani su
+   Drive i file di una voce eliminata. */
+const allegatiDi = (o) => { const out = []; Object.keys(o || {}).forEach((k) => { const v = o[k]; (Array.isArray(v) ? v : [v]).forEach((x) => { if (x && typeof x === 'object' && !Array.isArray(x) && x.id && (x.url || x.name)) out.push(x); }); }); return out; };
+/* dopo l'eliminazione di una voce, i suoi file vanno in Scaduti (non restano sparsi né vengono cancellati) */
+function archiviaAllegati(o, folder) { if (!folder || !folder.length) return; allegatiDi(o).forEach((f) => { archiveDriveFile(f.id, folder); }); }
 
 /* ---------- rendering ---------- */
 let rq = 0;
@@ -430,10 +441,12 @@ function editSub(o) {
     },
     onDelete: isNew ? null : async () => {
       const doc2 = clone(G(o.col, o.id)), arr2 = doc2[o.key] || [];
-      arr2.splice(+o.i, 1);
+      const tolto = arr2.splice(+o.i, 1)[0];
       doc2[o.key] = arr2;
       applyLocalWrite(o.col, o.id, doc2);
       await patch(o.col, o.id, { [o.key]: arr2 });
+      /* i file della voce eliminata vanno in Scaduti nella cartella del modulo */
+      try { archiviaAllegati(tolto, typeof o.folder === 'function' ? o.folder(tolto) : o.folder); } catch (e3) { /* pulizia non essenziale */ }
       if (o.after) setTimeout(o.after, 0);
     }
   });
@@ -1657,7 +1670,12 @@ A.formDel = async () => {
      sta solo aspettando la risposta del backend */
   const btn = document.querySelector('[data-a="formDel"]');
   if (btn) { btn.disabled = true; btn.textContent = 'Eliminazione…'; }
-  try { await f.onDelete(); closeModal(); }
+  try {
+    await f.onDelete();
+    /* eliminazione riuscita: i file allegati ai campi "file" del modulo vanno in Scaduti */
+    try { const vals = f.values || {}, fo = typeof f.folder === 'function' ? f.folder(vals) : f.folder, soloCampi = {}; (f.fields || []).forEach((fl) => { if (fl.t === 'file' || fl.t === 'filemulti') soloCampi[fl.k] = vals[fl.k]; }); archiviaAllegati(soloCampi, fo); } catch (e3) { /* pulizia non essenziale */ }
+    closeModal();
+  }
   catch (e) { toast(errMsg(e), 'err'); if (btn) { btn.disabled = false; btn.textContent = 'Elimina'; } }
 };
 
@@ -2671,7 +2689,18 @@ function vDipendente() {
   const doc = tbl([{ h: 'Documento', f: (x) => '<b>' + esc(x.titolo || lab(TIPI_DOC_DIP, x.tipo)) + '</b><div class="small muted">' + esc(lab(TIPI_DOC_DIP, x.tipo)) + '</div>' }, { h: 'Data', f: (x) => esc(fmtD(x.data)) }, { h: 'Scadenza', f: (x) => x.scadenza ? scadBadge(x.scadenza) : '<span class="muted">Non scade</span>' }, { h: 'File', f: (x) => fileLink(x.file) }], (d.documenti || []).slice().sort((a, b) => String(a.scadenza || '9999').localeCompare(String(b.scadenza || '9999'))), { empty: 'Nessun documento caricato.', row: (x) => 'data-a="docDipEdit" data-id="' + esc(d.id) + '" data-x="' + esc(x.id) + '"' });
   return '<div class="hd"><div><button class="lnk" data-a="go" data-r="personale">← Personale</button><h1 style="margin-top:8px">' + esc(nomeD(d)) + '</h1><p class="sub">' + esc(d.mansione || '') + (squadraDi(d.id) ? ' · ' + esc(squadraDi(d.id)) : '') + '</p></div><div class="row"><button class="btn" data-a="dipEdit" data-id="' + esc(d.id) + '">Modifica</button></div></div>' + card('Formazione e abilitazioni', t, '<button class="btn p sm" data-a="abNew" data-id="' + esc(d.id) + '">+ Aggiungi</button>') + (vecchi.length ? card('Archivio corsi vecchi (' + vecchi.length + ')', tVecchi + '<div class="hint">Sostituiti da un corso più recente dello stesso tipo: i file sono nella cartella Scaduti su Drive.</div>') : '') + card('Documenti personali', doc, '<button class="btn p sm" data-a="docDipNew" data-id="' + esc(d.id) + '">+ Aggiungi</button>');
 }
-A.dipEdit = (d) => { const x = G('dipendenti', d.id); openForm({ title: 'Dipendente', fields: dipFields(), values: x, folder: ['Personale', nomeD(x)], onSave: (v) => patch('dipendenti', x.id, v), onDelete: S.admin ? async () => { await remove('dipendenti', x.id); go('personale'); } : null }); };
+/* dipendente non più in forza (o eliminato): tutti i suoi file passano da Personale/<Nome>/… a
+   Personale/Scaduti/<Nome>/…, mantenendo le sottocartelle. Restituisce true se tutti i file sono
+   stati spostati. */
+async function archiviaDipendente(d) {
+  const nome = nomeD(d).trim() || 'Senza nome'; let ok = true;
+  const gruppi = [[d.abilitazioni, 'Formazione'], [d.documenti, 'Documenti personali']];
+  for (const g of gruppi) for (const it of (g[0] || [])) for (const f of allegatiDi(it)) {
+    if (!(await archiveDriveFile(f.id, ['Personale', nome, g[1]], { dest: ['Personale', 'Scaduti', nome, g[1]] }))) ok = false;
+  }
+  return ok;
+}
+A.dipEdit = (d) => { const x = G('dipendenti', d.id); openForm({ title: 'Dipendente', fields: dipFields(), values: x, folder: ['Personale', nomeD(x)], onSave: (v) => patch('dipendenti', x.id, v), onDelete: S.admin ? async () => { await remove('dipendenti', x.id); archiviaDipendente(x); go('personale'); } : null }); };
 const abFields = () => [{ k: 'tipo', l: 'Corso o abilitazione', t: 'select', req: true, opts: TIPI_AB.map((x) => [x[0], x[1]]) }, { k: 'descrizione', l: 'Dettaglio (ente, livello…)' }, { k: 'dataConseguimento', l: 'Data conseguimento', t: 'date', half: true }, { k: 'dataScadenza', l: 'Scadenza', t: 'date', half: true, hint: 'Se la lasci vuota viene proposta in base alla validità indicativa del corso. Verifica sempre l\u2019attestato.' }, { k: 'file', l: 'Attestato', t: 'file' }];
 const abMap = (it) => { if (!it.dataScadenza && it.dataConseguimento) { const m = (TIPI_AB.find((x) => x[0] === it.tipo) || [])[2]; if (m) it.dataScadenza = addMonths(it.dataConseguimento, m); } return it; };
 A.abNew = (d) => editSub({ col: 'dipendenti', id: d.id, key: 'abilitazioni', title: 'Nuova abilitazione', fields: abFields(), map: abMap, folder: ['Personale', nomeD(G('dipendenti', d.id)), 'Formazione'] });
@@ -5155,13 +5184,36 @@ async function sweepArchivio() {
     (arr || []).forEach((a) => { if (a.archiviato || !ok(a)) return; const k = chiave(a); if (!best[a.tipo] || k > best[a.tipo]) best[a.tipo] = k; });
     return (arr || []).filter((a) => !a.archiviato && ok(a) && chiave(a) < best[a.tipo]);
   };
-  const sposta = async (f, path) => { if (f && f.id) { await archiveDriveFile(f.id, path); n++; } };
+  /* true se il file è stato spostato davvero (o non c'è nulla da spostare): se lo spostamento fallisce
+     la voce NON viene segnata come archiviata, così al prossimo avvio si riprova */
+  const sposta = async (f, path) => { if (f && f.id) { const ok = await archiveDriveFile(f.id, path); if (ok) n++; return ok; } return true; };
   try {
     for (const d of D('dipendenti')) {
-      const vecchi = vecchiDi(d.abilitazioni, (a) => a.tipo !== 'ALTRO', (a) => a.dataConseguimento || a.dataScadenza || '').filter((a) => !archTried.has(a.id));
+      /* dipendente non più in forza: tutti i suoi file passano in Personale/Scaduti/<Nome>/… */
+      if (d.attivo === false) {
+        if (!d.fileArchiviati && !archTried.has('p' + d.id)) {
+          archTried.add('p' + d.id);
+          if (await archiviaDipendente(d)) await patch('dipendenti', d.id, { fileArchiviati: true, archiviatoIl: today() });
+        }
+        continue;
+      } else if (d.fileArchiviati) { archTried.delete('p' + d.id); await patch('dipendenti', d.id, { fileArchiviati: false }); }
+      /* documenti personali con scadenza passata: il file va in Documenti personali/Scaduti */
+      const scadP = (d.documenti || []).filter((x) => x.scadenza && x.scadenza < today() && x.file && x.file.id && x.fileArchiviati !== x.file.id && !archTried.has('q' + x.id));
+      if (scadP.length) {
+        const fattiP = {};
+        for (const x of scadP) { archTried.add('q' + x.id); if (await sposta(x.file, ['Personale', nomeD(d), 'Documenti personali'])) fattiP[x.id] = x.file.id; }
+        if (Object.keys(fattiP).length) {
+          const docP = clone(G('dipendenti', d.id));
+          docP.documenti = (docP.documenti || []).map((x) => (fattiP[x.id] ? Object.assign({}, x, { fileArchiviati: fattiP[x.id] }) : x));
+          applyLocalWrite('dipendenti', d.id, docP); await patch('dipendenti', d.id, { documenti: docP.documenti });
+        }
+      }
+      const vecchi0 = vecchiDi(d.abilitazioni, (a) => a.tipo !== 'ALTRO', (a) => a.dataConseguimento || a.dataScadenza || '').filter((a) => !archTried.has(a.id));
+      if (!vecchi0.length) continue;
+      vecchi0.forEach((a) => archTried.add(a.id));
+      const vecchi = [];
+      for (const a of vecchi0) if (await sposta(a.file, ['Personale', nomeD(d), 'Formazione'])) vecchi.push(a);
       if (!vecchi.length) continue;
-      vecchi.forEach((a) => archTried.add(a.id));
-      for (const a of vecchi) await sposta(a.file, ['Personale', nomeD(d), 'Formazione']);
       const doc2 = clone(G('dipendenti', d.id)); const ids = vecchi.map((a) => a.id);
       doc2.abilitazioni = (doc2.abilitazioni || []).map((a) => (ids.includes(a.id) ? Object.assign({}, a, { archiviato: true }) : a));
       applyLocalWrite('dipendenti', d.id, doc2); await patch('dipendenti', d.id, { abilitazioni: doc2.abilitazioni });
@@ -5170,17 +5222,21 @@ async function sweepArchivio() {
       const vecchi = vecchiDi(m.controlli, (c) => c.tipo === 'REVISIONE' || c.tipo === 'BOLLO', (c) => c.data || '').filter((c) => !archTried.has(c.id));
       if (vecchi.length) {
         vecchi.forEach((c) => archTried.add(c.id));
-        for (const c of vecchi) await sposta(c.file, mezzoBase(m).concat('Controlli'));
-        const doc2 = clone(G('mezzi', m.id)); const ids = vecchi.map((c) => c.id);
+        const fattiC = [];
+        for (const c of vecchi) if (await sposta(c.file, mezzoBase(m).concat('Controlli'))) fattiC.push(c);
+        if (fattiC.length) {
+        const doc2 = clone(G('mezzi', m.id)); const ids = fattiC.map((c) => c.id);
         doc2.controlli = (doc2.controlli || []).map((c) => (ids.includes(c.id) ? Object.assign({}, c, { archiviato: true }) : c));
         applyLocalWrite('mezzi', m.id, doc2); await patch('mezzi', m.id, { controlli: doc2.controlli });
+        }
       }
       const mm = G('mezzi', m.id) || m;
       if (mm.attivo === false && !mm.fileArchiviati && !archTried.has('m' + m.id)) {
         archTried.add('m' + m.id);
         const files = [mm.libretto].concat((mm.controlli || []).map((c) => c.file), (mm.manutenzioni || []).map((c) => c.file), (mm.sinistri || []).map((c) => c.file), (mm.multe || []).reduce((t, c) => t.concat([c.file, c.ricevuta]), []), D('assicurazioni').filter((x) => x.mezzoId === mm.id).reduce((t, x) => t.concat([x.file, x.quietanza]), []));
-        for (const f of files) await sposta(f, mezzoBase(mm));
-        await patch('mezzi', m.id, { fileArchiviati: true, archiviatoIl: today() });
+        let tuttiM = true;
+        for (const f of files) if (!(await sposta(f, mezzoBase(mm)))) tuttiM = false;
+        if (tuttiM) await patch('mezzi', m.id, { fileArchiviati: true, archiviatoIl: today() });
       } else if (mm.attivo !== false && mm.fileArchiviati) {
         archTried.delete('m' + m.id); await patch('mezzi', m.id, { fileArchiviati: false });
       }
@@ -5189,19 +5245,19 @@ async function sweepArchivio() {
       const best = {}, keyD = (x) => x.dataEmissione || x.dataScadenza || '';
       D('docAzienda').forEach((x) => { if (x.archiviato || x.tipo === 'ALTRO' || !keyD(x)) return; if (!best[x.tipo] || keyD(x) > best[x.tipo]) best[x.tipo] = keyD(x); });
       for (const x of D('docAzienda').filter((y) => !y.archiviato && y.tipo !== 'ALTRO' && keyD(y) && keyD(y) < best[y.tipo] && !archTried.has('d' + y.id))) {
-        archTried.add('d' + x.id); await sposta(x.file, ['Azienda', FOLD_DOCIMP]); await patch('docAzienda', x.id, { archiviato: true, archiviatoIl: today() });
+        archTried.add('d' + x.id); if (await sposta(x.file, ['Azienda', FOLD_DOCIMP])) await patch('docAzienda', x.id, { archiviato: true, archiviatoIl: today() });
       }
       const bestA = {}, kA = (x) => x.tipo + '|' + String(x.compagnia || '').toLowerCase().trim();
       const imp = D('assicurazioni').filter((x) => !x.mezzoId && !x.commessaId && x.tipo !== 'ALTRO' && x.dataScadenza);
       imp.forEach((x) => { if (x.archiviato) return; if (!bestA[kA(x)] || x.dataScadenza > bestA[kA(x)]) bestA[kA(x)] = x.dataScadenza; });
       for (const x of imp.filter((y) => !y.archiviato && y.dataScadenza < bestA[kA(y)] && !archTried.has('a' + y.id))) {
-        archTried.add('a' + x.id); await sposta(x.file, ['Azienda', FOLD_ASSIMP]); await sposta(x.quietanza, ['Azienda', FOLD_ASSIMP]); await patch('assicurazioni', x.id, { archiviato: true, archiviatoIl: today() });
+        archTried.add('a' + x.id); const okA = await sposta(x.file, ['Azienda', FOLD_ASSIMP]), okQ = await sposta(x.quietanza, ['Azienda', FOLD_ASSIMP]); if (okA && okQ) await patch('assicurazioni', x.id, { archiviato: true, archiviatoIl: today() });
       }
     }
     if (S.loaded.documenti) {
       for (const x of tuttiDoc().filter((y) => y.scadenza && y.scadenza < today() && !y.archiviato && !y.commessaId && !archTried.has('x' + y.id))) {
         archTried.add('x' + x.id);
-        await sposta(x.file, docFolderPath(null)(x)); await patch(colDoc(x), x.id, { archiviato: true, archiviatoIl: today() });
+        if (await sposta(x.file, docFolderPath(null)(x))) await patch(colDoc(x), x.id, { archiviato: true, archiviatoIl: today() });
       }
     }
     if (n) toast('Archiviati ' + n + ' file vecchi nelle cartelle Scaduti su Drive.');
