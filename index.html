@@ -1224,7 +1224,7 @@ A.sicEdit = (d) => editSub({ col: 'commesse', id: d.id, key: 'sicurezza', i: d.i
 /* --- amministrazione --- */
 const pagFields = () => [{ k: 'tipo', l: 'Tipo', t: 'select', req: true, half: true, opts: TIPI_PAG }, { k: 'importo', l: 'Importo (€)', t: 'number', req: true, half: true }, { k: 'descrizione', l: 'Descrizione', ph: 'Es. SAL 1 al 30%' }, { k: 'dataScadenza', l: 'Scadenza di pagamento', t: 'date', half: true }, { k: 'numeroFattura', l: 'N. fattura', half: true }];
 const TIPI_CLI_STATO = [['POTENZIALE', 'Potenziale', 'amber'], ['ACQUISITO', 'Acquisito', 'green']];
-const ESITI_OFF = [['INVIATA', 'Inviata', 'blue'], ['TRATTATIVA', 'In trattativa', 'amber'], ['ACCETTATA', 'Accettata', 'green'], ['RIFIUTATA', 'Rifiutata', 'red']];
+const ESITI_OFF = [['INVIATA', 'Inviata', 'blue'], ['TRATTATIVA', 'In trattativa', 'amber'], ['CONF_INVIATA', 'Conferma d’ordine inviata', 'purple'], ['ACCETTATA', 'Accettata', 'green'], ['RIFIUTATA', 'Rifiutata', 'red']];
 /* stato del cliente: se non è mai stato impostato si deduce (con commesse = acquisito), così i clienti già presenti non vanno toccati */
 const statoCli = (c) => c.stato || (D('commesse').some((x) => x.clienteId === c.id || ((G('clienti', x.clienteId) || {}).parentId === c.id)) ? 'ACQUISITO' : 'POTENZIALE');
 const TIPI_DOC_COMM = [['PREVENTIVO', 'Preventivo'], ['OFFERTA_ACCETTATA', 'Offerta accettata'], ['CONFERMA_ORDINE', 'Conferma d’ordine firmata'], ['CONTRATTO', 'Contratto'], ['DICO', 'DICO'], ['PROGETTO', 'Progetto'], ['VALUTAZIONE_ENERGETICA', 'Valutazione energetica'], ['BOLLETTA_CLIENTE', 'Bolletta cliente'], ['SCHEDA_TECNICA', 'Scheda tecnica materiali'], ['ALTRO', 'Altro']];
@@ -2596,7 +2596,7 @@ A.prevConfNote = (d) => {
 };
 A.prevConfPdf = (d) => { const c = G('clienti', d.id), o = c && (c.offerte || []).find((x) => x.id === d.x); if (o) printHtml(confermaHtml(c, o), true, 'Conferma ordine ' + (confNum(o) || c.ragioneSociale), true); };
 I.confTo = () => { const el = document.getElementById('cm_to'); if (el) el.value = [].slice.call(document.querySelectorAll('.cm_chk')).filter((x) => x.checked && x.dataset.e).map((x) => x.dataset.e).join(', '); };
-const confMarcaInviata = async (cid, oid, to, manuale) => { const arr = clone(G('clienti', cid).offerte || []), i = arr.findIndex((x) => x.id === oid); if (i < 0) return; arr[i].confInviata = { data: today(), a: to, manuale: !!manuale }; if (arr[i].esito !== 'ACCETTATA') arr[i].esito = 'ACCETTATA'; const doc2 = clone(G('clienti', cid)); doc2.offerte = arr; applyLocalWrite('clienti', cid, doc2); await patch('clienti', cid, { offerte: arr }); };
+const confMarcaInviata = async (cid, oid, to, manuale) => { const arr = clone(G('clienti', cid).offerte || []), i = arr.findIndex((x) => x.id === oid); if (i < 0) return; arr[i].confInviata = { data: today(), a: to, manuale: !!manuale }; if (arr[i].esito !== 'ACCETTATA') arr[i].esito = 'CONF_INVIATA'; const doc2 = clone(G('clienti', cid)); doc2.offerte = arr; applyLocalWrite('clienti', cid, doc2); await patch('clienti', cid, { offerte: arr }); };
 A.prevConfSend = async (d) => {
   const c = G('clienti', d.id), o = c && (c.offerte || []).find((x) => x.id === d.x); if (!o) return;
   const to = ((document.getElementById('cm_to') || {}).value || '').trim(), sub = (document.getElementById('cm_sub') || {}).value || '', body = (document.getElementById('cm_body') || {}).value || '';
@@ -2629,15 +2629,16 @@ A.prevInvia = (d) => {
     '<p class="small muted">Tocca prima “Anteprima / salva PDF” per salvare l’offerta, poi “Invia al cliente”.</p>' +
     '<div class="row" style="flex-wrap:wrap;gap:8px"><button class="btn" data-a="close">Chiudi</button><button class="btn" data-a="prevPdf" data-id="' + esc(c.id) + '" data-x="' + esc(o.id) + '">Anteprima / salva PDF</button><button class="btn p" data-a="prevInviaSend" data-id="' + esc(c.id) + '" data-x="' + esc(o.id) + '">Invia al cliente</button></div>', true);
 };
+const offMarcaInviata = async (cid, oid, to, manuale) => { const arr = clone(G('clienti', cid).offerte || []), i = arr.findIndex((x) => x.id === oid); if (i < 0) return; arr[i].offInviata = { data: today(), a: to, manuale: !!manuale }; if (!arr[i].esito || arr[i].esito === 'TRATTATIVA') arr[i].esito = 'INVIATA'; const doc2 = clone(G('clienti', cid)); doc2.offerte = arr; applyLocalWrite('clienti', cid, doc2); await patch('clienti', cid, { offerte: arr }); };
 A.prevInviaSend = async (d) => {
   const c = G('clienti', d.id), o = c && (c.offerte || []).find((x) => x.id === d.x); if (!o) return;
   const to = ((document.getElementById('cm_to') || {}).value || '').trim(), sub = (document.getElementById('cm_sub') || {}).value || '', body = (document.getElementById('cm_body') || {}).value || '';
   if (!to) { toast('Inserisci l’email del cliente.', 'err'); return; }
   try {
     await scriptOnce('sendOfferta', { to: to, subject: sub, body: body, html: preventivoDoc(c, o), filename: 'Offerta ' + (offNum(o) || c.ragioneSociale) });
-    toast('Offerta inviata a ' + to + '.'); closeModal();
+    toast('Offerta inviata a ' + to + '.'); closeModal(); try { await offMarcaInviata(c.id, o.id, to, false); } catch (e3) { /* il flag non è essenziale */ }
   } catch (e) {
-    toast('Apro l’app email: allega il PDF salvato e invia.'); closeModal();
+    toast('Apro l’app email: allega il PDF salvato e invia.'); closeModal(); try { await offMarcaInviata(c.id, o.id, to, true); } catch (e3) { /* ignora */ }
     try { location.href = 'mailto:' + encodeURIComponent(to) + '?subject=' + encodeURIComponent(sub) + '&body=' + encodeURIComponent(body); } catch (e2) { /* ignora */ }
   }
 };
