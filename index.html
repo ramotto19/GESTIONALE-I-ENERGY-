@@ -263,7 +263,10 @@ async function archiveDriveFile(id, folderPath, opts) {
 /* file di un record: oggetti allegato ({id, url/name}) tra i valori diretti di un oggetto, anche
    dentro un elenco di allegati (campi file e foto multiple). Serve per non lasciare orfani su
    Drive i file di una voce eliminata. */
-const allegatiDi = (o) => { const out = []; Object.keys(o || {}).forEach((k) => { const v = o[k]; (Array.isArray(v) ? v : [v]).forEach((x) => { if (x && typeof x === 'object' && !Array.isArray(x) && x.id && (x.url || x.name)) out.push(x); }); }); return out; };
+/* id del file Drive ricavato da un link (…/d/<id>/… oppure …?id=<id>): serve a ritrovare il file
+   anche quando nel record è rimasto solo il link */
+const idDaUrl = (u) => { const m = String(u || '').match(/\/d\/([\w-]{10,})|[?&]id=([\w-]{10,})/); return m ? (m[1] || m[2]) : ''; };
+const allegatiDi = (o) => { const out = []; Object.keys(o || {}).forEach((k) => { const v = o[k]; (Array.isArray(v) ? v : [v]).forEach((x) => { if (x && typeof x === 'object' && !Array.isArray(x) && (x.url || x.name) && (x.id || idDaUrl(x.url))) out.push(x.id ? x : Object.assign({}, x, { id: idDaUrl(x.url) })); }); }); return out; };
 /* dopo l'eliminazione di una voce, i suoi file vanno in Scaduti (non restano sparsi né vengono cancellati) */
 function archiviaAllegati(o, folder) { if (!folder || !folder.length) return; allegatiDi(o).forEach((f) => { archiveDriveFile(f.id, folder); }); }
 
@@ -383,7 +386,14 @@ async function submitForm() {
       const oldVal = (cfg.values && cfg.values[f.k]) || null;
       v = oldVal;
       const file = el && el.files && el.files[0], ue = document.getElementById('f_' + f.k + '_url'), lk = ue ? ue.value.trim() : '';
-      if (!file && lk) { const su = safeUrl(lk); if (!su) { err.textContent = 'Il link deve iniziare con https://'; if (ue) ue.focus(); return; } v = { url: su, name: (ue && ue.dataset.pickedName) || 'Apri su Drive' }; }
+      if (!file && lk) {
+        const su = safeUrl(lk); if (!su) { err.textContent = 'Il link deve iniziare con https://'; if (ue) ue.focus(); return; }
+        /* link non toccato: l'allegato resta identico (con id e nome). Prima veniva ricostruito dal
+           solo link a ogni salvataggio, perdendo l'id: il vecchio file non risultava più "nostro"
+           e, sostituendolo, non veniva spostato in Scaduti. */
+        if (oldVal && oldVal.url && su === safeUrl(oldVal.url)) v = oldVal;
+        else v = { url: su, name: (ue && ue.dataset.pickedName) || 'Apri su Drive', id: idDaUrl(su) || (ue && ue.dataset.pickedId) || undefined };
+      }
       else if (!file && !lk && v && v.url) v = null;
       if (file) {
         try { btn.disabled = true; btn.textContent = 'Caricamento file in corso…'; v = await uploadFile(file, folderPath()); }
@@ -393,7 +403,8 @@ async function submitForm() {
          scelto con "Sfoglia Drive") e non è più quella attuale, la vecchia copia su Drive viene
          spostata nella sottocartella "Scaduti" (invece di restare mescolata con quella nuova,
          o di essere cancellata) */
-      if (oldVal && oldVal.id && (!v || v.url !== oldVal.url)) archiveDriveFile(oldVal.id, folderPath());
+      const oldId = oldVal && (oldVal.id || idDaUrl(oldVal.url));
+      if (oldId && (!v || (v.id ? v.id !== oldId : v.url !== oldVal.url))) archiveDriveFile(oldId, folderPath());
     } else if (t === 'filemulti') {
       const files = el && el.files ? Array.from(el.files) : [], pe = document.getElementById('f_' + f.k + '_picked');
       let picked = []; try { picked = pe && pe.value ? JSON.parse(pe.value) : []; } catch (e2) { picked = []; }
@@ -4719,7 +4730,7 @@ function driveBrowseClick(btn) {
     syncScroll();
     if (!picked) return;
     const input = document.getElementById(targetId);
-    if (input) { input.value = picked.url; input.dataset.pickedName = picked.name; }
+    if (input) { input.value = picked.url; input.dataset.pickedName = picked.name; input.dataset.pickedId = picked.id || ''; }
     /* se era stato selezionato anche un file locale, va tolto: altrimenti al salvataggio
        vince sempre il caricamento del file locale invece del link diretto appena scelto */
     const fileInput = document.getElementById(targetId.replace(/_url$/, ''));
