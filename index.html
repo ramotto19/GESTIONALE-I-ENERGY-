@@ -1788,7 +1788,7 @@ function offForm(cid, oid) {
     title: 'Offerta o preventivo', fields: offFields(), values: cur, folder: cliFolder(c).concat(['Offerte e preventivi']),
     onSave: async (v) => {
       const arr = clone(G('clienti', cid).offerte || []); let item = Object.assign({}, cur, v);
-      if (oid) { const i = arr.findIndex((x) => x.id === oid); arr[i] = item; } else { item.id = uid(); if (!item.numero) item.numero = nextNumOff(); arr.push(item); }
+      if (oid) { const i = arr.findIndex((x) => x.id === oid); if (i < 0) throw { vmsg: 'Questa offerta non è più presente (forse è stata eliminata nel frattempo): aggiorna la pagina.' }; arr[i] = item; } else { item.id = uid(); if (!item.numero) item.numero = nextNumOff(); arr.push(item); }
       await salva(arr);
       if (item.esito === 'ACCETTATA' && !item.commessaId) setTimeout(() => offAccettata(cid, item.id), 300);
     },
