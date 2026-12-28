@@ -167,7 +167,7 @@ function apiArchiveFile(body, caller, role) {
   try {
     var folderId = PropertiesService.getScriptProperties().getProperty('FOLDER_ID');
     if (!folderId) return { ok: false, error: 'Cartella allegati non configurata.' };
-    var dest = ensureFolderPath(DriveApp.getFolderById(folderId), (body.folderPath || []).concat('Scaduti'));
+    var dest = ensureFolderPath(DriveApp.getFolderById(folderId), (body.destPath && body.destPath.length) ? body.destPath : (body.folderPath || []).concat('Scaduti'));
     var file = DriveApp.getFileById(body.fileId);
     var parents = file.getParents();
     while (parents.hasNext()) {

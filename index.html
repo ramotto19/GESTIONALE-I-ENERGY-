@@ -258,7 +258,7 @@ async function archiveDriveFile(id, folderPath, opts) {
       return true;
     }
   } catch (e) { /* si tenta il metodo di riserva */ }
-  try { await api('archiveFile', { fileId: id, folderPath: (opts && opts.dest) ? opts.dest.slice(0, -1) : (folderPath || []) }); return true; } catch (e2) { return false; /* pulizia non essenziale */ }
+  try { await api('archiveFile', { fileId: id, folderPath: folderPath || [], destPath: (opts && opts.dest) || null }); return true; } catch (e2) { return false; /* pulizia non essenziale */ }
 }
 /* file di un record: oggetti allegato ({id, url/name}) tra i valori diretti di un oggetto, anche
    dentro un elenco di allegati (campi file e foto multiple). Serve per non lasciare orfani su
@@ -2833,16 +2833,57 @@ function vDipendente() {
   return '<div class="hd"><div><button class="lnk" data-a="go" data-r="personale">← Personale</button><h1 style="margin-top:8px">' + esc(nomeD(d)) + '</h1><p class="sub">' + esc(d.mansione || '') + (squadraDi(d.id) ? ' · ' + esc(squadraDi(d.id)) : '') + '</p></div><div class="row"><button class="btn" data-a="dipEdit" data-id="' + esc(d.id) + '">Modifica</button></div></div>' + card('Formazione e abilitazioni', t, '<button class="btn p sm" data-a="abNew" data-id="' + esc(d.id) + '">+ Aggiungi</button>') + (vecchi.length ? card('Archivio corsi vecchi (' + vecchi.length + ')', tVecchi + '<div class="hint">Sostituiti da un corso più recente dello stesso tipo: i file sono nella cartella Scaduti su Drive.</div>') : '') + card('Documenti personali', doc, '<button class="btn p sm" data-a="docDipNew" data-id="' + esc(d.id) + '">+ Aggiungi</button>');
 }
 /* dipendente non più in forza (o eliminato): tutti i suoi file passano da Personale/<Nome>/… a
-   Personale/Scaduti/<Nome>/…, mantenendo le sottocartelle. Restituisce true se tutti i file sono
+   Personale/Rapporto concluso/<Nome>/…, mantenendo le sottocartelle. Restituisce true se tutti i file sono
    stati spostati. */
 async function archiviaDipendente(d) {
   const nome = nomeD(d).trim() || 'Senza nome'; let ok = true;
   const gruppi = [[d.abilitazioni, 'Formazione'], [d.documenti, 'Documenti personali']];
   for (const g of gruppi) for (const it of (g[0] || [])) for (const f of allegatiDi(it)) {
-    if (!(await archiveDriveFile(f.id, ['Personale', nome, g[1]], { dest: ['Personale', 'Scaduti', nome, g[1]] }))) ok = false;
+    if (!(await archiveDriveFile(f.id, ['Personale', nome, g[1]], { dest: ['Personale', 'Rapporto concluso', nome, g[1]] }))) ok = false;
   }
   return ok;
 }
+/* Riordino manuale dei file già archiviati: sposta in Scaduti (o in "Rapporto concluso") i file
+   delle voci segnate come archiviate e dice con chiarezza quanti spostamenti sono riusciti. Serve
+   anche a recuperare i file di voci archiviate in passato quando lo spostamento falliva in silenzio. */
+let riordinando = false;
+A.riordinaScaduti = async () => {
+  if (!S.admin || riordinando) return; riordinando = true;
+  const btn = document.querySelector('[data-a="riordinaScaduti"]'); if (btn) btn.disabled = true;
+  let ok = 0, ko = 0, errore = '';
+  const mv = async (f, base, opts) => {
+    const id = f && (f.id || idDaUrl(f.url)); if (!id) return;
+    let r = false; try { r = await archiveDriveFile(id, base, opts); } catch (e) { r = false; }
+    if (r) ok++; else ko++;
+    if ((ok + ko) % 5 === 0) toast('Riordino in corso… ' + (ok + ko) + ' file controllati');
+  };
+  try {
+    for (const d of D('dipendenti')) {
+      const n = nomeD(d).trim() || 'Senza nome';
+      if (d.attivo === false) {
+        for (const [arr, sub] of [[d.abilitazioni, 'Formazione'], [d.documenti, 'Documenti personali']]) for (const it of (arr || [])) for (const f of allegatiDi(it)) await mv(f, ['Personale', n, sub], { dest: ['Personale', 'Rapporto concluso', n, sub] });
+        continue;
+      }
+      for (const a of (d.abilitazioni || []).filter((x) => x.archiviato)) await mv(a.file, ['Personale', n, 'Formazione']);
+      for (const x of (d.documenti || []).filter((y) => y.scadenza && y.scadenza < today())) await mv(x.file, ['Personale', n, 'Documenti personali']);
+    }
+    for (const m of D('mezzi')) {
+      for (const c of (m.controlli || []).filter((x) => x.archiviato)) await mv(c.file, mezzoBase(m).concat('Controlli'));
+      if (m.attivo === false) {
+        const files = [m.libretto].concat((m.controlli || []).map((c) => c.file), (m.manutenzioni || []).map((c) => c.file), (m.sinistri || []).map((c) => c.file), (m.multe || []).reduce((t, c) => t.concat([c.file, c.ricevuta]), []), D('assicurazioni').filter((x) => x.mezzoId === m.id).reduce((t, x) => t.concat([x.file, x.quietanza]), []));
+        for (const f of files) await mv(f, mezzoBase(m));
+      }
+    }
+    for (const x of D('docAzienda').filter((y) => y.archiviato)) await mv(x.file, ['Azienda', FOLD_DOCIMP]);
+    for (const x of D('assicurazioni').filter((y) => y.archiviato && !y.mezzoId && !y.commessaId)) { await mv(x.file, ['Azienda', FOLD_ASSIMP]); await mv(x.quietanza, ['Azienda', FOLD_ASSIMP]); }
+    for (const x of tuttiDoc().filter((y) => y.archiviato && !y.commessaId)) await mv(x.file, docFolderPath(null)(x));
+  } catch (e) { errore = (e && e.message) || String(e); }
+  riordinando = false; if (btn) btn.disabled = false;
+  if (!ok && !ko) toast(errore || 'Nessun file da spostare: non ci sono voci archiviate con un file allegato.');
+  else if (ok && !ko) toast('Fatto: ' + ok + ' file spostati nelle cartelle Scaduti su Drive.');
+  else if (!ok) toast('Nessuno spostamento riuscito (' + ko + ' file). Il servizio Google Apps Script non risponde o non è aggiornato: vedi le istruzioni in Impostazioni › File su Drive.', 'err');
+  else toast(ok + ' file spostati, ' + ko + ' non riusciti. Riprova più tardi.', 'err');
+};
 A.dipEdit = (d) => { const x = G('dipendenti', d.id); openForm({ title: 'Dipendente', fields: dipFields(), values: x, folder: ['Personale', nomeD(x)], onSave: (v) => patch('dipendenti', x.id, v), onDelete: S.admin ? async () => { await remove('dipendenti', x.id); archiviaDipendente(x); go('personale'); } : null }); };
 const abFields = () => [{ k: 'tipo', l: 'Corso o abilitazione', t: 'select', req: true, opts: TIPI_AB.map((x) => [x[0], x[1]]) }, { k: 'descrizione', l: 'Dettaglio (ente, livello…)' }, { k: 'dataConseguimento', l: 'Data conseguimento', t: 'date', half: true }, { k: 'dataScadenza', l: 'Scadenza', t: 'date', half: true, hint: 'Se la lasci vuota viene proposta in base alla validità indicativa del corso. Verifica sempre l\u2019attestato.' }, { k: 'file', l: 'Attestato', t: 'file' }];
 const abMap = (it) => { if (!it.dataScadenza && it.dataConseguimento) { const m = (TIPI_AB.find((x) => x[0] === it.tipo) || [])[2]; if (m) it.dataScadenza = addMonths(it.dataConseguimento, m); } return it; };
@@ -4221,6 +4262,7 @@ function vEditor() {
   else if (tab === 'iter') body = edIter();
   else if (tab === 'elenchi') body = edElenchi();
   else body = edPagine();
+  body += '<div class="card" style="margin-top:14px"><h2>File su Drive</h2><p class="muted small">I file sostituiti, scaduti o di dipendenti non più in forza vanno nelle cartelle <b>Scaduti</b> (o <b>Personale › Rapporto concluso</b>) su Drive. Se non le trovi, premi il pulsante: sposta ora tutti i file delle voci già archiviate e ti dice quanti spostamenti sono riusciti.</p><button class="btn p" data-a="riordinaScaduti">Riordina i file scaduti ora</button></div>';
   return pageHead('Impostazioni', 'Aggiungi pagine, campi e voci senza rifare l\u2019app: le modifiche valgono subito per tutti gli amministratori.') + tabs + body + '<p class="small muted" style="margin-top:14px">Formule, calcoli e regole nuove (come i blocchi del planning) non si possono creare da qui: si aggiungono modificando il codice dell\u2019app.</p>';
 }
 A.edtab = (d) => { if (d.t === 'tipologie') { S.atab = 'tipologie'; go('azienda'); return; } S.edtab = d.t; S.edReg = null; queueRender(); };
@@ -5311,7 +5353,7 @@ async function sweepArchivio() {
   const sposta = async (f, path) => { if (f && f.id) { const ok = await archiveDriveFile(f.id, path); if (ok) n++; return ok; } return true; };
   try {
     for (const d of D('dipendenti')) {
-      /* dipendente non più in forza: tutti i suoi file passano in Personale/Scaduti/<Nome>/… */
+      /* dipendente non più in forza: tutti i suoi file passano in Personale/Rapporto concluso/<Nome>/… */
       if (d.attivo === false) {
         if (!d.fileArchiviati && !archTried.has('p' + d.id)) {
           archTried.add('p' + d.id);
