@@ -3913,7 +3913,7 @@ function applyConfig() {
   const l = CFG('liste');
   Object.keys(LISTE).forEach((k) => { const src = Array.isArray(l[k]) && l[k].length ? l[k] : BASE_LISTE[k]; LISTE[k].splice(0, LISTE[k].length, ...src.map((x) => x.slice())); });
   /* tipi aggiunti dopo: se l'elenco è stato personalizzato e salvato prima, mancherebbero */
-  [['ab', 'PRIMI_CORSI'], ['docaz', 'ISCRIZIONE_CCIAA'], ['docaz', 'COORDINATE_BANCARIE'], ['docaz', 'NOMINE']].forEach(([k, c]) => {
+  [['ab', 'PRIMI_CORSI'], ['docaz', 'ISCRIZIONE_CCIAA'], ['docaz', 'COORDINATE_BANCARIE'], ['docaz', 'NOMINE'], ['controllo', 'REVISIONE'], ['controllo', 'BOLLO']].forEach(([k, c]) => {
     if (LISTE[k].some((x) => x[0] === c)) return;
     const b = BASE_LISTE[k].find((x) => x[0] === c); if (!b) return;
     const i = LISTE[k].findIndex((x) => x[0] === 'ALTRO'); LISTE[k].splice(i < 0 ? LISTE[k].length : i, 0, b.slice());
