@@ -3353,7 +3353,7 @@ function giorniTable(righe, o) {
     }
     dl.forEach((r, i) => {
       const L = tipoR(r) === 'L', at = o.edit ? ' class="clk" data-a="oreEdit" data-u="' + esc(o.u) + '" data-m="' + o.m + '" data-id="' + esc(r.id) + '"' : '';
-      rows.push('<tr' + at + '><td class="day">' + (i ? '' : lbl) + '</td><td>' + (L ? esc(r.i) + ' – ' + esc(r.u) : stBadge(TIPI_ORE, tipoR(r))) + '</td><td>' + (L ? (Number(r.p) || 0) + ' min' : '<span class="muted">—</span>') + '</td><td><b>' + fmtMin(minRiga(r)) + '</b></td><td>' + (r.c ? '<div class="small muted">' + esc(r.c) + '</div>' : '') + (eoloRowText(r) ? '<div class="small">' + esc(eoloRowText(r)) + '</div>' : '') + esc(r.a || '') + '</td></tr>');
+      rows.push('<tr' + at + '><td class="day">' + (i ? '' : lbl) + '</td><td>' + (L ? esc(r.i) + ' – ' + esc(r.u) : stBadge(TIPI_ORE, tipoR(r))) + '</td><td>' + (L ? (Number(r.p) || 0) + ' min' : '<span class="muted">—</span>') + '</td><td><b>' + fmtMin(minRiga(r)) + '</b></td><td>' + (r.c ? '<div class="small muted">' + esc(r.c) + '</div>' : '') + (eoloRowText(r) ? '<div class="small">' + esc(eoloRowText(r)) + '</div>' : '') + esc(r.a || '') + (o.edit && d <= oggi && i === dl.length - 1 ? '<div style="margin-top:6px"><button class="btn sm" data-a="oreNew" data-u="' + esc(o.u) + '" data-m="' + o.m + '" data-d="' + d + '">+ Aggiungi altre ore</button></div>' : '') + '</td></tr>');
     });
   });
   return '<div class="scroll"><table class="tbl"><thead><tr><th>Giorno</th><th>Orario</th><th>Pausa</th><th>Ore nette</th><th>Attività</th></tr></thead><tbody>' + rows.join('') + '</tbody></table></div>';
